@@ -69,7 +69,11 @@ namespace NJsonSchema.CodeGeneration.CSharp
 
                 if (Settings.ExcludedTypeNames?.Contains("JsonInheritanceConverter") != true)
                 {
-                    var template = Settings.TemplateFactory.CreateTemplate("CSharp", "JsonInheritanceConverter", new JsonInheritanceConverterTemplateModel(Settings));
+                    var model = new JsonInheritanceConverterTemplateModel(Settings)
+                    {
+                        IncludeOneOfWrapperSupport = _resolver.HasInheritedUnionWrappers
+                    };
+                    var template = Settings.TemplateFactory.CreateTemplate("CSharp", "JsonInheritanceConverter", model);
                     artifacts.Add(new CodeArtifact("JsonInheritanceConverter", CodeArtifactType.Class, CodeArtifactLanguage.CSharp, CodeArtifactCategory.Utility, template));
                 }
             }
@@ -141,8 +145,11 @@ namespace NJsonSchema.CodeGeneration.CSharp
             {
                 var mapping = union.Mapping!.ToDictionary(static pair => pair.Key,
                     pair => _resolver.GetOrGenerateTypeName(pair.Value, pair.Value.Title), StringComparer.Ordinal);
-                return CSharpOneOfUnionGenerator.Generate(typeName, Settings.TypeAccessModifier,
-                    union.Discriminator!, mapping, Settings.GenerateNullableReferenceTypes);
+                return union.IsInheritedWrapper
+                    ? CSharpOneOfUnionGenerator.GenerateInherited(typeName, Settings.TypeAccessModifier,
+                        union.Discriminator!, mapping, Settings.GenerateNullableReferenceTypes)
+                    : CSharpOneOfUnionGenerator.Generate(typeName, Settings.TypeAccessModifier,
+                        union.Discriminator!, mapping, Settings.GenerateNullableReferenceTypes);
             }
 
             if (schema.IsEnumeration)

@@ -14,6 +14,14 @@ namespace NJsonSchema.CodeGeneration.CSharp
     {
         internal static CodeArtifact Generate(string typeName, string accessModifier, string discriminator,
             IReadOnlyDictionary<string, string> mapping, bool generateNullableReferenceTypes = false)
+            => GenerateCore(typeName, accessModifier, discriminator, mapping, generateNullableReferenceTypes, inherited: false);
+
+        internal static CodeArtifact GenerateInherited(string typeName, string accessModifier, string discriminator,
+            IReadOnlyDictionary<string, string> mapping, bool generateNullableReferenceTypes)
+            => GenerateCore(typeName, accessModifier, discriminator, mapping, generateNullableReferenceTypes, inherited: true);
+
+        private static CodeArtifact GenerateCore(string typeName, string accessModifier, string discriminator,
+            IReadOnlyDictionary<string, string> mapping, bool generateNullableReferenceTypes, bool inherited)
         {
             if (discriminator is "$type" or "$ref" or "$id" or "$values")
             {
@@ -120,41 +128,70 @@ namespace NJsonSchema.CodeGeneration.CSharp
                             var discriminator = ReadDiscriminator(payload);
                             RejectTypeOrReferenceMetadata(payload);
 
+                            switch (discriminator)
+                            {
+                """).AppendLine();
+
+            foreach (var member in members)
+            {
+                builder.Append("                case ").Append(member.Key).Append(": return new ").Append(typeName)
+                    .Append("(ReadVariant<").Append(member.Type).AppendLine(">(payload, reader, serializer));");
+            }
+
+            builder.Append((string)$$"""
+                                default: throw new global::Newtonsoft.Json.JsonSerializationException("Unknown oneOf discriminator value.");
+                            }
+                        }
+
+                        private static T ReadVariant<T>(global::Newtonsoft.Json.Linq.JObject payload, global::Newtonsoft.Json.JsonReader reader, global::Newtonsoft.Json.JsonSerializer serializer) where T : class
+                        {
+                """).AppendLine();
+
+            if (inherited)
+            {
+                builder.AppendLine("""
+                            var contract = serializer.ContractResolver.ResolveContract(typeof(T));
+                            using (var suppression = SuppressInheritanceConverter(contract, reading: true))
+                            {
+                                // A wire-only discriminator is not input to the DTO contract (including extension data).
+                                if (suppression != null && !HasDiscriminatorMember(contract))
+                                    payload.Remove(Discriminator);
+
+                                return DeserializeVariant<T>(payload, reader, serializer);
+                            }
+                        }
+
+                        private static bool HasDiscriminatorMember(global::Newtonsoft.Json.Serialization.JsonContract contract)
+                        {
+                            var member = (contract as global::Newtonsoft.Json.Serialization.JsonObjectContract)?
+                                .Properties.GetProperty(Discriminator, global::System.StringComparison.Ordinal);
+                            return member != null && !member.Ignored && member.UnderlyingName != null && member.DeclaringType != null;
+                        }
+
+                        private static T DeserializeVariant<T>(global::Newtonsoft.Json.Linq.JObject payload, global::Newtonsoft.Json.JsonReader reader, global::Newtonsoft.Json.JsonSerializer serializer) where T : class
+                        {
+                """);
+            }
+
+            builder.Append((string)$$"""
                             // Replay the buffered object so DTO converters still see the caller's date and float token settings.
                             using (var text = new global::System.IO.StringReader(payload.ToString(global::Newtonsoft.Json.Formatting.None)))
                             using (var replay = new global::Newtonsoft.Json.JsonTextReader(text)
                             {
                                 Culture = reader.Culture,
                                 DateFormatString = reader.DateFormatString,
-                                DateParseHandling = dateParseHandling,
+                                DateParseHandling = reader.DateParseHandling,
                                 DateTimeZoneHandling = reader.DateTimeZoneHandling,
                                 FloatParseHandling = reader.FloatParseHandling,
                                 MaxDepth = reader.MaxDepth
                             })
                             {
-                                switch (discriminator)
-                                {
-                """).AppendLine();
+                                var value = serializer.Deserialize<T>(replay);
+                                if (value == null || value.GetType() != typeof(T))
+                                    throw new global::Newtonsoft.Json.JsonSerializationException("The serializer did not return the exact mapped oneOf DTO type.");
 
-            foreach (var member in members)
-            {
-                builder.Append("                    case ").Append(member.Key).Append(": return new ").Append(typeName)
-                    .Append("(ReadVariant<").Append(member.Type).AppendLine(">(replay, serializer));");
-            }
-
-            builder.Append((string)$$"""
-                                    default: throw new global::Newtonsoft.Json.JsonSerializationException("Unknown oneOf discriminator value.");
-                                }
+                                return value;
                             }
-                        }
-
-                        private static T ReadVariant<T>(global::Newtonsoft.Json.JsonReader reader, global::Newtonsoft.Json.JsonSerializer serializer) where T : class
-                        {
-                            var value = serializer.Deserialize<T>(reader);
-                            if (value == null || value.GetType() != typeof(T))
-                                throw new global::Newtonsoft.Json.JsonSerializationException("The serializer did not return the exact mapped oneOf DTO type.");
-
-                            return value;
                         }
 
                         public override void WriteJson(global::Newtonsoft.Json.JsonWriter writer, object{{nullable}} value, global::Newtonsoft.Json.JsonSerializer serializer)
@@ -173,11 +210,43 @@ namespace NJsonSchema.CodeGeneration.CSharp
                         {
                             using (var buffer = new JsonOneOfBuffer.ObjectWriter())
                             {
+                """).AppendLine();
+
+            if (inherited)
+            {
+                builder.Append((string)$$"""
+                                var contract = serializer.ContractResolver.ResolveContract(union.{{valueField}}.GetType());
+                                var suppression = SuppressInheritanceConverter(contract, reading: false);
+                                using (suppression)
+                                    serializer.Serialize(buffer, union.{{valueField}});
+                """).AppendLine();
+            }
+            else
+            {
+                builder.Append((string)$$"""
                                 serializer.Serialize(buffer, union.{{valueField}});
+                """).AppendLine();
+            }
+
+            builder.AppendLine("""
                                 if (!(buffer.Token is global::Newtonsoft.Json.Linq.JObject payload))
                                     throw new global::Newtonsoft.Json.JsonSerializationException("A oneOf DTO must serialize to a JSON object.");
 
                                 JsonOneOfBuffer.CheckWrittenObject(payload);
+                """);
+
+            if (inherited)
+            {
+                builder.Append((string)$$"""
+                                if (suppression != null && payload[Discriminator] == null)
+                                {
+                                    JsonOneOfBuffer.CountAddedDiscriminator(Discriminator, union.{{keyField}});
+                                    payload.AddFirst(new global::Newtonsoft.Json.Linq.JProperty(Discriminator, union.{{keyField}}));
+                                }
+                """).AppendLine();
+            }
+
+            builder.Append((string)$$"""
                                 var discriminator = ReadDiscriminator(payload);
                                 if (discriminator != union.{{keyField}})
                                     throw new global::Newtonsoft.Json.JsonSerializationException("The DTO discriminator does not match the selected oneOf alternative.");
@@ -187,6 +256,26 @@ namespace NJsonSchema.CodeGeneration.CSharp
                             }
                         }
 
+                """).AppendLine();
+
+            if (inherited)
+            {
+                builder.Append((string)$$"""
+                        private static global::System.IDisposable{{nullable}} SuppressInheritanceConverter(global::Newtonsoft.Json.Serialization.JsonContract contract, bool reading)
+                        {
+                            // Bypass only the generated converter's next check on this resolved instance.
+                            // Caller-supplied converters and all nested values retain normal dispatch.
+                            if (contract.Converter is JsonInheritanceConverter legacy)
+                                return reading ? legacy.SuppressRead() : legacy.SuppressWrite();
+                            if (contract.Converter is JsonOneOfInheritanceConverter strict)
+                                return reading ? strict.SuppressRead() : strict.SuppressWrite();
+                            return null;
+                        }
+
+                """).AppendLine();
+            }
+
+            builder.Append((string)"""
                         private static string ReadDiscriminator(global::Newtonsoft.Json.Linq.JObject payload)
                         {
                             foreach (var property in payload.Properties())

@@ -190,6 +190,74 @@ namespace NJsonSchema.CodeGeneration.CSharp
             return GetOrGenerateTypeName(schema, typeNameHint) + nullableReferenceType;
         }
 
+        /// <summary>Records usage sites before selecting C# union contracts.</summary>
+        /// <param name="roots">Schemas used directly by the consuming application, such as operation bodies.</param>
+        /// <param name="definitions">Declared schemas whose properties can also contain usage sites.</param>
+        public void RegisterSchemaUsages(IEnumerable<JsonSchema> roots, IEnumerable<JsonSchema> definitions)
+        {
+            if (Settings.OneOfResolutionMode != CSharpOneOfResolutionMode.Polymorphic)
+            {
+                return;
+            }
+
+            var discovered = new HashSet<JsonSchema>();
+            var pending = new Stack<(JsonSchema Schema, bool IsUsage)>();
+            foreach (var definition in definitions)
+            {
+                pending.Push((definition, false));
+            }
+            foreach (var root in roots)
+            {
+                pending.Push((root, true));
+            }
+
+            while (pending.Count != 0)
+            {
+                var (schema, isUsage) = pending.Pop();
+                schema = CSharpOneOfClassifier.Dereference(schema, null);
+                if (isUsage)
+                {
+                    if (schema.OneOf.Count == 0)
+                    {
+                        _ordinaryTypeUsages.Add(schema);
+                    }
+                    else if (schema.OneOf.Count == 1 || schema.OneOf.Any(CSharpOneOfClassifier.IsNullOnly))
+                    {
+                        var selection = CSharpOneOfClassifier.Classify(schema, null);
+                        if (selection.Mapping == null)
+                        {
+                            _ordinaryTypeUsages.Add(selection.Schema);
+                        }
+                    }
+                }
+                if (!discovered.Add(schema))
+                {
+                    continue;
+                }
+
+                foreach (var property in schema.Properties.Values)
+                {
+                    pending.Push((property, true));
+                }
+                foreach (var item in schema.Items.Concat(schema.PatternProperties.Values))
+                {
+                    pending.Push((item, true));
+                }
+                if (schema.Item != null)
+                {
+                    pending.Push((schema.Item, true));
+                }
+                if (schema.AdditionalPropertiesSchema != null)
+                {
+                    pending.Push((schema.AdditionalPropertiesSchema, true));
+                }
+                foreach (var branch in schema.AllOf.Concat(schema.AnyOf).Concat(schema.OneOf))
+                {
+                    pending.Push((branch, false));
+                }
+            }
+        }
+
         /// <inheritdoc />
         public override void RegisterSchemaDefinitions(IDictionary<string, JsonSchema> definitions)
         {
@@ -267,6 +335,8 @@ namespace NJsonSchema.CodeGeneration.CSharp
             return selection == null ? schema.ActualTypeSchema : selection.Schema;
         }
 
+        internal bool HasInheritedUnionWrappers => _oneOfSelections.Values.Any(static selection => selection.IsInheritedWrapper);
+
         internal int StrictOneOfMappingCount => _strictOneOfMappings.Count;
 
         internal void ValidateStrictOneOfHierarchies()
@@ -303,7 +373,10 @@ namespace NJsonSchema.CodeGeneration.CSharp
         }
 
         private bool UsesStrictInheritanceConverter(JsonSchema schema) =>
-            _strictOneOfMappings.Keys.Any(parent => CSharpOneOfClassifier.IsOrInherits(schema, parent, null));
+            _strictOneOfMappings.Keys.Any(parent => SharesHierarchy(schema, parent, null));
+
+        private static bool SharesHierarchy(JsonSchema usage, JsonSchema parent, string? hint) =>
+            CSharpOneOfClassifier.IsOrInherits(usage, parent, hint) || CSharpOneOfClassifier.IsOrInherits(parent, usage, hint);
 
         private static InvalidOperationException OrdinaryBaseConflict(string? hint) => CSharpOneOfClassifier.Unsupported(hint,
             "the base or a descendant is also used outside the union, so a class-level converter would also change ordinary use");
@@ -327,6 +400,14 @@ namespace NJsonSchema.CodeGeneration.CSharp
             }
 
             var selection = CSharpOneOfClassifier.Classify(schema, hint);
+            if (selection.UnionSchema is { } inheritedUnion &&
+                Settings.JsonLibrary == CSharpJsonLibrary.NewtonsoftJson &&
+                _ordinaryTypeUsages.Any(usage => SharesHierarchy(usage, selection.Schema, hint)))
+            {
+                selection = new CSharpOneOfClassifier.Selection(inheritedUnion, selection.AllowsNull,
+                    selection.Discriminator, selection.Mapping, wrapper: true, inheritedWrapper: true);
+            }
+
             if (selection.Mapping is { } mapping)
             {
                 if (selection.IsWrapper)
@@ -341,7 +422,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
                         // Keep the inner wrapper's own nullability, not that of an enclosing oneOf.
                         var inner = SelectOneOf(selection.Schema, hint)!;
                         var enclosing = new CSharpOneOfClassifier.Selection(inner.Schema, selection.AllowsNull,
-                            inner.Discriminator, inner.Mapping, wrapper: true);
+                            inner.Discriminator, inner.Mapping, wrapper: true, inheritedWrapper: inner.IsInheritedWrapper);
                         _oneOfSelections[schema] = enclosing;
                         return enclosing;
                     }
@@ -349,13 +430,14 @@ namespace NJsonSchema.CodeGeneration.CSharp
                     if (!_namedUnionSchemas.Contains(selection.Schema))
                     {
                         bool Matches(CSharpOneOfClassifier.Selection candidate) => candidate.Discriminator == selection.Discriminator &&
+                            candidate.IsInheritedWrapper == selection.IsInheritedWrapper &&
                             CSharpOneOfClassifier.SameMapping(candidate.Mapping!, mapping);
 
                         var compatible = _namedUnions.Find(Matches) ?? _inlineUnions.Find(Matches);
                         if (compatible != null)
                         {
                             selection = new CSharpOneOfClassifier.Selection(compatible.Schema, selection.AllowsNull,
-                                compatible.Discriminator, compatible.Mapping, wrapper: true);
+                                compatible.Discriminator, compatible.Mapping, wrapper: true, inheritedWrapper: selection.IsInheritedWrapper);
                         }
                         else
                         {

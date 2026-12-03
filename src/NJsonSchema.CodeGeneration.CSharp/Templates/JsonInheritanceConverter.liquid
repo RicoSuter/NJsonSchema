@@ -136,7 +136,42 @@ public class JsonInheritanceConverter : Newtonsoft.Json.JsonConverter
     private static bool _isReading;
 
     [System.ThreadStatic]
-    private static bool _isWriting;
+    private static bool _isWriting;{% if IncludeOneOfWrapperSupport %}
+    [System.ThreadStatic]
+    private static OneOfSuppression{% if GenerateNullableReferenceTypes %}?{% endif %} _oneOfSuppression;
+
+    internal System.IDisposable SuppressRead() => new OneOfSuppression(this, false);
+
+    internal System.IDisposable SuppressWrite() => new OneOfSuppression(this, true);
+
+    private bool ConsumeOneOfSuppression(bool writing)
+    {
+        var suppression = _oneOfSuppression;
+        if (suppression == null || suppression.Writing != writing ||
+            !object.ReferenceEquals(suppression.Converter, this))
+            return false;
+
+        _oneOfSuppression = suppression.Previous;
+        return true;
+    }
+
+    private sealed class OneOfSuppression : System.IDisposable
+    {
+        public OneOfSuppression(JsonInheritanceConverter converter, bool writing)
+        {
+            Converter = converter;
+            Writing = writing;
+            Previous = _oneOfSuppression;
+            _oneOfSuppression = this;
+        }
+
+        public JsonInheritanceConverter Converter { get; }
+        public bool Writing { get; }
+        public OneOfSuppression{% if GenerateNullableReferenceTypes %}?{% endif %} Previous { get; }
+
+        public void Dispose() => _oneOfSuppression = Previous;
+    }
+{% endif %}
 
     public JsonInheritanceConverter()
     {
@@ -170,7 +205,10 @@ public class JsonInheritanceConverter : Newtonsoft.Json.JsonConverter
     {
         get
         {
-            if (_isWriting)
+{% if IncludeOneOfWrapperSupport %}
+            if (ConsumeOneOfSuppression(true))
+                return false;
+{% endif %}            if (_isWriting)
             {
                 _isWriting = false;
                 return false;
@@ -183,7 +221,10 @@ public class JsonInheritanceConverter : Newtonsoft.Json.JsonConverter
     {
         get
         {
-            if (_isReading)
+{% if IncludeOneOfWrapperSupport %}
+            if (ConsumeOneOfSuppression(false))
+                return false;
+{% endif %}            if (_isReading)
             {
                 _isReading = false;
                 return false;

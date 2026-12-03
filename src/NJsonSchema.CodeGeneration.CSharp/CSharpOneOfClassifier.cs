@@ -15,13 +15,16 @@ namespace NJsonSchema.CodeGeneration.CSharp
         private const int MaxDepth = 64;
 
         internal sealed class Selection(JsonSchema schema, bool allowsNull, string? discriminator = null,
-            IReadOnlyDictionary<string, JsonSchema>? mapping = null, bool wrapper = false)
+            IReadOnlyDictionary<string, JsonSchema>? mapping = null, bool wrapper = false, JsonSchema? unionSchema = null,
+            bool inheritedWrapper = false)
         {
             public JsonSchema Schema { get; } = schema;
             public bool AllowsNull { get; } = allowsNull;
             public string? Discriminator { get; } = discriminator;
             public IReadOnlyDictionary<string, JsonSchema>? Mapping { get; } = mapping;
             public bool IsWrapper { get; } = wrapper;
+            public JsonSchema? UnionSchema { get; } = unionSchema;
+            public bool IsInheritedWrapper { get; } = inheritedWrapper;
         }
 
         internal static JsonSchema Dereference(JsonSchema schema, string? hint)
@@ -139,7 +142,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
                     .All(static item => GetOwnDiscriminator(item) == null)) &&
                 baseMapping.All(pair => HasRequiredStringDiscriminator(GetAncestry(pair.Value, hint), inherited.PropertyName!, pair.Key)))
             {
-                return new Selection(nearestBase, allowsNull, inherited.PropertyName, baseMapping);
+                return new Selection(nearestBase, allowsNull, inherited.PropertyName, baseMapping, unionSchema: union);
             }
 
             if (local == null || !TryReadMapping(local, memberSet, hint, out var wrapperMapping))
@@ -307,7 +310,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
             (schema.Properties.Count != 0 || schema.AllOf.Count != 0 || schema.DiscriminatorObject != null) &&
             schema.OneOf.Count == 0 && schema.AnyOf.Count == 0 && !schema.IsEnumeration;
 
-        private static bool IsNullOnly(JsonSchema schema) =>
+        internal static bool IsNullOnly(JsonSchema schema) =>
             schema.Not == null && schema.AllOf.Count == 0 && schema.OneOf.Count == 0 && schema.AnyOf.Count == 0 &&
             (schema.Type == JsonObjectType.Null && (!schema.IsEnumeration || schema.Enumeration.Contains(null)) ||
              schema.Enumeration.Count == 1 && schema.Enumeration.Contains(null) &&

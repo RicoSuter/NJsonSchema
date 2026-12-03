@@ -37,6 +37,38 @@ internal sealed class JsonOneOfInheritanceConverter : Newtonsoft.Json.JsonConver
         return false;
     }
 
+    public System.IDisposable SuppressRead() => new Suppression(this, reading: true);
+    public System.IDisposable SuppressWrite() => new Suppression(this, reading: false);
+
+    private sealed class Suppression : System.IDisposable
+    {
+        private readonly JsonOneOfInheritanceConverter{% if GenerateNullableReferenceTypes %}?{% endif %} _previous;
+        private readonly bool _reading;
+
+        public Suppression(JsonOneOfInheritanceConverter converter, bool reading)
+        {
+            _reading = reading;
+            if (reading)
+            {
+                _previous = _skipRead;
+                _skipRead = converter;
+            }
+            else
+            {
+                _previous = _skipWrite;
+                _skipWrite = converter;
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_reading)
+                _skipRead = _previous;
+            else
+                _skipWrite = _previous;
+        }
+    }
+
     public override bool CanConvert(System.Type objectType)
     {
         return _keys.ContainsKey(objectType);
@@ -98,18 +130,12 @@ internal sealed class JsonOneOfInheritanceConverter : Newtonsoft.Json.JsonConver
             buffer.FloatParseHandling = floatParseHandling;
             buffer.MaxDepth = reader.MaxDepth;
 
-            var previous = _skipRead;
-            try
+            using ((contract.Converter as JsonOneOfInheritanceConverter)?.SuppressRead())
             {
-                _skipRead = contract.Converter as JsonOneOfInheritanceConverter;
                 var result = serializer.Deserialize(buffer, subtype);
                 if (result == null || result.GetType() != subtype)
                     throw new Newtonsoft.Json.JsonSerializationException("The oneOf value did not deserialize to the mapped type.");
                 return result;
-            }
-            finally
-            {
-                _skipRead = previous;
             }
         }
     }
@@ -132,18 +158,11 @@ internal sealed class JsonOneOfInheritanceConverter : Newtonsoft.Json.JsonConver
         if (!_keys.TryGetValue(subtype, out var key))
             throw new Newtonsoft.Json.JsonSerializationException("The runtime type is not mapped for oneOf inheritance.");
 
-        var previous = _skipWrite;
         using (var buffer = new JsonOneOfBuffer.ObjectWriter())
         {
-            try
-            {
-                _skipWrite = serializer.ContractResolver.ResolveContract(subtype).Converter as JsonOneOfInheritanceConverter;
+            var converter = serializer.ContractResolver.ResolveContract(subtype).Converter as JsonOneOfInheritanceConverter;
+            using (converter?.SuppressWrite())
                 serializer.Serialize(buffer, value, subtype);
-            }
-            finally
-            {
-                _skipWrite = previous;
-            }
 
             var data = buffer.Token as Newtonsoft.Json.Linq.JObject;
             if (data == null)

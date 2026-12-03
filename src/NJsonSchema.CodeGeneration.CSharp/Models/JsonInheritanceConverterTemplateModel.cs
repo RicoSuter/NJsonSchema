@@ -19,6 +19,9 @@ namespace NJsonSchema.CodeGeneration.CSharp.Models
             _settings = settings;
         }
 
+        /// <summary>Gets whether inherited union wrappers need to bind their exact mapped DTO.</summary>
+        public bool IncludeOneOfWrapperSupport { get; set; }
+
         /// <summary>Gets a value indicating whether nullable reference types are enabled.</summary>
         public bool GenerateNullableReferenceTypes => _settings.GenerateNullableReferenceTypes;
 
