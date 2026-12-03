@@ -48,7 +48,8 @@ namespace NJsonSchema.CodeGeneration.CSharp
             }
 
             var members = mapping.OrderBy(pair => pair.Key, StringComparer.Ordinal)
-                .Select(pair => (Key: ConversionUtilities.ConvertToStringLiteral(pair.Key, "\"", "\""), Type: pair.Value))
+                .Select(pair => (Key: ConversionUtilities.ConvertToStringLiteral(pair.Key, "\"", "\""),
+                    Type: pair.Value, Handler: "on" + pair.Value.TrimStart('@')))
                 .ToArray();
             var converter = NestedTypeName("OneOfJsonConverter");
             var tryGet = MemberName("TryGet");
@@ -89,6 +90,50 @@ namespace NJsonSchema.CodeGeneration.CSharp
                         return value != null;
                     }
                 """).AppendLine();
+            }
+
+            var match = MemberName("Match");
+            var resultType = NestedTypeName("TResult");
+            AppendMatch(returnsValue: true);
+            AppendMatch(returnsValue: false);
+
+            void AppendMatch(bool returnsValue)
+            {
+                var signature = returnsValue ? $"{resultType} {match}<{resultType}>" : $"void {match}";
+                builder.AppendLine().Append("    public ").Append(signature).AppendLine("(");
+                for (var i = 0; i < members.Length; i++)
+                {
+                    var member = members[i];
+                    var callback = returnsValue
+                        ? $"global::System.Func<{member.Type}, {resultType}>"
+                        : $"global::System.Action<{member.Type}>";
+                    builder.Append("        ").Append(callback).Append(' ').Append(member.Handler)
+                        .AppendLine(i == members.Length - 1 ? ")" : ",");
+                }
+
+                builder.AppendLine("    {");
+                foreach (var member in members)
+                {
+                    builder.Append("        if (").Append(member.Handler).AppendLine(" == null)");
+                    builder.Append("            throw new global::System.ArgumentNullException(nameof(").Append(member.Handler).AppendLine("));");
+                }
+
+                builder.AppendLine().Append("        switch (").Append(keyField).AppendLine(")");
+                builder.AppendLine("        {");
+                foreach (var member in members)
+                {
+                    builder.Append("            case ").Append(member.Key).AppendLine(":");
+                    builder.Append(returnsValue ? "                return " : "                ");
+                    builder.Append(member.Handler).Append("((").Append(member.Type).Append(')').Append(valueField).AppendLine(");");
+                    if (!returnsValue)
+                    {
+                        builder.AppendLine("                return;");
+                    }
+                }
+
+                builder.AppendLine("            default:");
+                builder.AppendLine("                throw new global::System.InvalidOperationException(\"The union has no mapped variant.\");");
+                builder.AppendLine("        }").AppendLine("    }");
             }
 
             builder.AppendLine().Append((string)$$"""

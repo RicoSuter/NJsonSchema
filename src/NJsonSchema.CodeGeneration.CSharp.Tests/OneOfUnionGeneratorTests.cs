@@ -62,6 +62,32 @@ public class OneOfUnionGeneratorTests
                 }
                 public static class Factory
                 {
+                    public static string MatchValue()
+                    {
+                        var union = new TryGet(new Third { Kind = ThirdKind.Allowed });
+                        return union.Match(
+                            onThird: dto => dto.Kind.ToString(),
+                            onFourth: _ => "wrong",
+                            onFifth: _ => "wrong",
+                            onOneOfJsonConverter: _ => "wrong",
+                            onPayloadWriter: _ => "wrong",
+                            onSixth: _ => "wrong");
+                    }
+
+                    public static string MatchAction()
+                    {
+                        var union = new TryGet(new PayloadWriter { Kind = "one" });
+                        var name = "";
+                        union.Match(
+                            onThird: _ => { throw new global::System.InvalidOperationException(); },
+                            onFourth: _ => { throw new global::System.InvalidOperationException(); },
+                            onFifth: _ => { throw new global::System.InvalidOperationException(); },
+                            onOneOfJsonConverter: _ => { throw new global::System.InvalidOperationException(); },
+                            onPayloadWriter: dto => { name = dto.Kind; },
+                            onSixth: _ => { throw new global::System.InvalidOperationException(); });
+                        return name;
+                    }
+
                     public static object CreateImplicit()
                     {
                         TryGet union = new Third { Kind = ThirdKind.Allowed };
@@ -71,6 +97,14 @@ public class OneOfUnionGeneratorTests
             }
             """, returnAssembly: true);
     });
+
+    [Fact]
+    public void Match_dispatches_only_the_selected_typed_handler()
+    {
+        var factory = ContractType("Factory");
+        Assert.Equal("Allowed", factory.GetMethod("MatchValue")!.Invoke(null, null));
+        Assert.Equal("one", factory.GetMethod("MatchAction")!.Invoke(null, null));
+    }
 
     [Fact]
     public void Six_variants_round_trip_with_exact_flat_contract_and_caller_settings()
