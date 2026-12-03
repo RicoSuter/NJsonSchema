@@ -13,6 +13,12 @@ namespace NJsonSchema.CodeGeneration.CSharp
     /// <summary>Manages the generated types and converts JSON types to CSharp types. </summary>
     public class CSharpTypeResolver : TypeResolverBase
     {
+        private readonly Dictionary<JsonSchema, CSharpOneOfClassifier.Selection> _oneOfSelections = [];
+        private readonly Dictionary<JsonSchema, CSharpOneOfClassifier.Selection> _strictOneOfMappings = [];
+        private readonly List<CSharpOneOfClassifier.Selection> _inlineUnions = [];
+        private readonly HashSet<JsonSchema> _namedUnionSchemas = [];
+        private readonly HashSet<JsonSchema> _ordinaryTypeUsages = [];
+
         /// <summary>Initializes a new instance of the <see cref="CSharpTypeResolver"/> class.</summary>
         /// <param name="settings">The generator settings.</param>
         public CSharpTypeResolver(CSharpGeneratorSettings settings)
@@ -67,7 +73,31 @@ namespace NJsonSchema.CodeGeneration.CSharp
                 isNullable = true;
             }
 
+            var selection = SelectOneOf(schema, typeNameHint);
+            if (selection != null)
+            {
+                isNullable |= selection.AllowsNull || CSharpOneOfClassifier.AllowsNull(schema);
+                var wrapperNullable = Settings.GenerateNullableReferenceTypes && isNullable ? "?" : string.Empty;
+                if (selection.IsWrapper)
+                {
+                    return GetOrGenerateTypeName(selection.Schema, typeNameHint) + wrapperNullable;
+                }
+
+                schema = selection.Schema;
+            }
+
             schema = GetResolvableSchema(schema);
+
+            if (selection?.Mapping == null && checkForExistingSchema && Settings.OneOfResolutionMode == CSharpOneOfResolutionMode.Polymorphic)
+            {
+                var ordinaryType = schema.ActualSchema;
+                if (UsesStrictInheritanceConverter(ordinaryType))
+                {
+                    throw OrdinaryBaseConflict(typeNameHint);
+                }
+
+                _ordinaryTypeUsages.Add(ordinaryType);
+            }
 
             if (schema == ExceptionSchema)
             {
@@ -140,6 +170,175 @@ namespace NJsonSchema.CodeGeneration.CSharp
             }
 
             return GetOrGenerateTypeName(schema, typeNameHint) + nullableReferenceType;
+        }
+
+        /// <inheritdoc />
+        public override void RegisterSchemaDefinitions(IDictionary<string, JsonSchema> definitions)
+        {
+            if (Settings.OneOfResolutionMode != CSharpOneOfResolutionMode.Polymorphic || definitions == null)
+            {
+                base.RegisterSchemaDefinitions(definitions!);
+                return;
+            }
+
+            // Reserve real component names before a union or reference alias can name one of them.
+            var components = definitions.Select(pair => (pair.Key, Original: pair.Value,
+                Target: CSharpOneOfClassifier.Dereference(pair.Value, pair.Key))).ToArray();
+            foreach (var component in components.Where(static component => component.Target.OneOf.Count == 0))
+            {
+                var schema = component.Target.ActualSchema;
+                if (IsDefinitionTypeSchema(schema))
+                {
+                    GetOrGenerateTypeName(schema, component.Key);
+                }
+            }
+
+            foreach (var component in components.Where(static component => component.Target.OneOf.Count != 0 && component.Target == component.Original))
+            {
+                _namedUnionSchemas.Add(component.Target);
+            }
+
+            var selections = components.Where(static component => component.Target.OneOf.Count != 0)
+                .Select(component => (component.Key, component.Original, Selection: SelectOneOf(component.Target, component.Key)!))
+                .OrderByDescending(static component => component.Original == component.Selection.Schema);
+            foreach (var component in selections)
+            {
+                if (component.Selection.Mapping != null || IsDefinitionTypeSchema(component.Selection.Schema))
+                {
+                    GetOrGenerateTypeName(component.Selection.Schema, component.Key);
+                }
+            }
+        }
+
+        /// <inheritdoc />
+        public override JsonSchema RemoveNullability(JsonSchema schema)
+        {
+            return SelectOneOf(schema, null)?.Schema ?? base.RemoveNullability(schema);
+        }
+
+        /// <summary>Determines whether a schema is a binary response in the selected C# resolution mode.</summary>
+        /// <param name="schema">The original schema.</param>
+        /// <param name="typeNameHint">The type name used in any diagnostic.</param>
+        /// <returns>Whether the C# generator should treat the result as binary.</returns>
+        public bool IsBinaryResponseSchema(JsonSchema schema, string? typeNameHint)
+        {
+            var selection = SelectOneOf(schema, typeNameHint);
+            if (selection?.Schema.IsBinary == true)
+            {
+                throw CSharpOneOfClassifier.Unsupported(typeNameHint, "binary response schemas cannot be modeled through oneOf");
+            }
+
+            return selection == null && schema.ActualTypeSchema.IsBinary;
+        }
+
+        internal bool IsNullable(JsonSchema schema, string? hint = null)
+        {
+            var selection = SelectOneOf(schema, hint);
+            if (selection == null)
+            {
+                return schema.IsNullable(Settings.SchemaType);
+            }
+
+            return selection.AllowsNull || CSharpOneOfClassifier.AllowsNull(schema) ||
+                (Settings.SchemaType == SchemaType.Swagger2 && schema is JsonSchemaProperty { IsRequired: false });
+        }
+
+        internal JsonSchema GetPropertyTypeSchema(JsonSchema schema, string hint)
+        {
+            var selection = SelectOneOf(schema, hint);
+            return selection == null ? schema.ActualTypeSchema : selection.Schema;
+        }
+
+        internal int StrictOneOfMappingCount => _strictOneOfMappings.Count;
+
+        internal bool TryGetStrictOneOfMapping(JsonSchema schema, out IReadOnlyDictionary<string, JsonSchema> mapping)
+        {
+            _strictOneOfMappings.TryGetValue(schema, out var selection);
+            mapping = selection?.Mapping!;
+            return mapping != null;
+        }
+
+        internal string? GetStrictOneOfDiscriminator(JsonSchema schema) =>
+            _strictOneOfMappings.TryGetValue(schema, out var selection) ? selection.Discriminator : null;
+
+        internal CSharpOneOfClassifier.Selection? GetUnionWrapper(JsonSchema schema)
+        {
+            return _oneOfSelections.TryGetValue(schema, out var selection) && selection.IsWrapper ? selection : null;
+        }
+
+        private bool UsesStrictInheritanceConverter(JsonSchema schema) =>
+            _strictOneOfMappings.Keys.Any(parent => CSharpOneOfClassifier.IsOrInherits(schema, parent, null));
+
+        private static InvalidOperationException OrdinaryBaseConflict(string? hint) => CSharpOneOfClassifier.Unsupported(hint,
+            "the base or a descendant is also used outside the union, so a class-level converter would also change ordinary use");
+
+        private CSharpOneOfClassifier.Selection? SelectOneOf(JsonSchema usage, string? hint)
+        {
+            if (Settings.OneOfResolutionMode != CSharpOneOfResolutionMode.Polymorphic)
+            {
+                return null;
+            }
+
+            var schema = CSharpOneOfClassifier.Dereference(usage, hint);
+            if (schema.OneOf.Count == 0)
+            {
+                return null;
+            }
+
+            if (_oneOfSelections.TryGetValue(schema, out var previous))
+            {
+                return previous;
+            }
+
+            var selection = CSharpOneOfClassifier.Classify(schema, hint);
+            if (selection.Mapping is { } mapping)
+            {
+                if (selection.IsWrapper)
+                {
+                    if (Settings.JsonLibrary != CSharpJsonLibrary.NewtonsoftJson)
+                    {
+                        throw CSharpOneOfClassifier.Unsupported(hint, "typed union wrappers currently require Newtonsoft.Json");
+                    }
+
+                    if (schema != selection.Schema)
+                    {
+                        // Keep the inner wrapper's own nullability, not that of an enclosing oneOf.
+                        var inner = SelectOneOf(selection.Schema, hint)!;
+                        var enclosing = new CSharpOneOfClassifier.Selection(inner.Schema, selection.AllowsNull,
+                            inner.Discriminator, inner.Mapping, wrapper: true);
+                        _oneOfSelections[schema] = enclosing;
+                        return enclosing;
+                    }
+
+                    if (!_namedUnionSchemas.Contains(selection.Schema))
+                    {
+                        var compatible = _inlineUnions.Find(candidate => candidate.Discriminator == selection.Discriminator &&
+                            CSharpOneOfClassifier.SameMapping(candidate.Mapping!, mapping));
+                        if (compatible != null)
+                        {
+                            selection = new CSharpOneOfClassifier.Selection(compatible.Schema, selection.AllowsNull,
+                                compatible.Discriminator, compatible.Mapping, wrapper: true);
+                        }
+                        else
+                        {
+                            _inlineUnions.Add(selection);
+                        }
+                    }
+
+                }
+                else
+                {
+                    if (_ordinaryTypeUsages.Any(usage => CSharpOneOfClassifier.IsOrInherits(usage, selection.Schema, hint)))
+                    {
+                        throw OrdinaryBaseConflict(hint);
+                    }
+
+                    _strictOneOfMappings[selection.Schema] = selection;
+                }
+            }
+
+            _oneOfSelections[schema] = selection;
+            return selection;
         }
 
         /// <summary>Checks whether the given schema should generate a type.</summary>
@@ -285,14 +484,14 @@ namespace NJsonSchema.CodeGeneration.CSharp
             if (schema.Item != null)
             {
                 var itemTypeNameHint = (schema as JsonSchemaProperty)?.Name;
-                var itemType = Resolve(schema.Item, schema.Item.IsNullable(Settings.SchemaType), itemTypeNameHint);
+                var itemType = Resolve(schema.Item, IsNullable(schema.Item, itemTypeNameHint), itemTypeNameHint);
                 return $"{Settings.ArrayType}<{itemType}>";
             }
 
             if (schema.Items != null && schema.Items.Count > 0)
             {
                 var tupleTypes = schema.Items
-                    .Select(i => Resolve(i, i.IsNullable(Settings.SchemaType), null))
+                    .Select(i => Resolve(i, IsNullable(i), null))
                     .ToArray();
 
                 return $"System.Tuple<{string.Join(", ", tupleTypes)}>";
@@ -303,7 +502,9 @@ namespace NJsonSchema.CodeGeneration.CSharp
 
         private string ResolveDictionary(JsonSchema schema)
         {
-            var valueType = ResolveDictionaryValueType(schema, "object");
+            var valueType = Settings.OneOfResolutionMode == CSharpOneOfResolutionMode.Polymorphic && schema.AdditionalPropertiesSchema is { } value
+                ? Resolve(value, IsNullable(value), null)
+                : ResolveDictionaryValueType(schema, "object");
             var keyType = ResolveDictionaryKeyType(schema, "string");
             return $"{Settings.DictionaryType}<{keyType}, {valueType}>";
         }

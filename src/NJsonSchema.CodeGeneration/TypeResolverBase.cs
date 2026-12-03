@@ -65,7 +65,7 @@ namespace NJsonSchema.CodeGeneration
 
         /// <summary>Adds all schemas to the resolver.</summary>
         /// <param name="definitions">The schema definitions.</param>
-        public void RegisterSchemaDefinitions(IDictionary<string, JsonSchema> definitions)
+        public virtual void RegisterSchemaDefinitions(IDictionary<string, JsonSchema> definitions)
         {
             if (definitions != null)
             {

@@ -19,6 +19,9 @@ namespace NJsonSchema.CodeGeneration.CSharp.Models
             _settings = settings;
         }
 
+        /// <summary>Gets a value indicating whether nullable reference types are enabled.</summary>
+        public bool GenerateNullableReferenceTypes => _settings.GenerateNullableReferenceTypes;
+
         /// <summary>Gets a value indicating whether to use System.Text.Json</summary>
         public bool UseSystemTextJson => _settings.JsonLibrary == CSharpJsonLibrary.SystemTextJson;
 

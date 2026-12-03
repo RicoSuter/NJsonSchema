@@ -133,6 +133,35 @@ namespace NJsonSchema.CodeGeneration.CSharp.Models
         /// <summary>Gets a value indicating whether the class has discriminator property.</summary>
         public bool HasDiscriminator => !string.IsNullOrEmpty(_schema.ActualDiscriminator);
 
+        /// <summary>Gets the explicit discriminator allowlist for a strict common-base union.</summary>
+        public IReadOnlyList<KeyValuePair<string, string>>? StrictOneOfTypes
+        {
+            get
+            {
+                if (!_resolver.TryGetStrictOneOfMapping(_schema.ActualSchema, out var mapping))
+                {
+                    return null;
+                }
+
+                if (UseSystemTextJson)
+                {
+                    throw new NotSupportedException($"Strict oneOf inheritance for '{ClassName}' requires Newtonsoft.Json.");
+                }
+
+                return mapping.OrderBy(entry => entry.Key, StringComparer.Ordinal)
+                    .Select(entry => new KeyValuePair<string, string>(entry.Key,
+                        _resolver.GetOrGenerateTypeName(entry.Value.ActualSchema, null)))
+                    .ToArray();
+            }
+        }
+
+        /// <summary>Gets the discriminator name selected for the strict common base.</summary>
+        public string? StrictOneOfDiscriminator => _resolver.GetStrictOneOfDiscriminator(_schema);
+
+        /// <summary>Gets whether to escape inheritance attributes on a possible ancestor of a strict common base.</summary>
+        public bool EscapeJsonInheritanceLiterals => !UseSystemTextJson &&
+            _settings.OneOfResolutionMode == CSharpOneOfResolutionMode.Polymorphic;
+
         /// <summary>Gets the discriminator property name.</summary>
         public string? Discriminator => _schema.ActualDiscriminator;
 

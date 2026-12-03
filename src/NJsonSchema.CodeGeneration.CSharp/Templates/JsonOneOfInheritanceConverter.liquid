@@ -1,0 +1,199 @@
+[System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "{{ ToolchainVersion }}")]
+internal sealed class JsonOneOfInheritanceConverter : Newtonsoft.Json.JsonConverter
+{
+    private readonly string _discriminator;
+    private readonly System.Collections.Generic.Dictionary<string, System.Type> _types;
+    private readonly System.Collections.Generic.Dictionary<System.Type, string> _keys;
+
+    // Json.NET checks CanRead/CanWrite once before using the destination contract.
+    // Skip only that check on its converter, then let nested values dispatch normally.
+    [System.ThreadStatic]
+    private static JsonOneOfInheritanceConverter{% if GenerateNullableReferenceTypes %}?{% endif %} _skipRead;
+
+    [System.ThreadStatic]
+    private static JsonOneOfInheritanceConverter{% if GenerateNullableReferenceTypes %}?{% endif %} _skipWrite;
+
+    public JsonOneOfInheritanceConverter(string discriminator, string[] keys, System.Type[] types)
+    {
+        _discriminator = discriminator;
+        _types = new System.Collections.Generic.Dictionary<string, System.Type>(System.StringComparer.Ordinal);
+        _keys = new System.Collections.Generic.Dictionary<System.Type, string>();
+        for (var i = 0; i < keys.Length; i++)
+        {
+            _types.Add(keys[i], types[i]);
+            _keys.Add(types[i], keys[i]);
+        }
+    }
+
+    public override bool CanRead => ConsumeSkip(ref _skipRead);
+    public override bool CanWrite => ConsumeSkip(ref _skipWrite);
+
+    private bool ConsumeSkip(ref JsonOneOfInheritanceConverter{% if GenerateNullableReferenceTypes %}?{% endif %} skip)
+    {
+        if (!object.ReferenceEquals(this, skip))
+            return true;
+
+        skip = null;
+        return false;
+    }
+
+    public override bool CanConvert(System.Type objectType)
+    {
+        return _keys.ContainsKey(objectType);
+    }
+
+    public override object{% if GenerateNullableReferenceTypes %}?{% endif %} ReadJson(Newtonsoft.Json.JsonReader reader, System.Type objectType, object{% if GenerateNullableReferenceTypes %}?{% endif %} existingValue, Newtonsoft.Json.JsonSerializer serializer)
+    {
+        if (reader.TokenType == Newtonsoft.Json.JsonToken.Null)
+            return null;
+        if (reader.TokenType != Newtonsoft.Json.JsonToken.StartObject)
+            throw new Newtonsoft.Json.JsonSerializationException("Expected an object for oneOf inheritance.");
+
+        var dateParseHandling = reader.DateParseHandling;
+        var floatParseHandling = reader.FloatParseHandling;
+        Newtonsoft.Json.Linq.JObject data;
+        try
+        {
+            // Keep date-like discriminator strings as strings. Numbers have already been parsed
+            // by Json.NET when they reach the buffer; callers needing full decimal precision
+            // must use FloatParseHandling.Decimal. Do not limit callers using Double to decimal range.
+            reader.DateParseHandling = Newtonsoft.Json.DateParseHandling.None;
+            data = Newtonsoft.Json.Linq.JObject.Load(reader, new Newtonsoft.Json.Linq.JsonLoadSettings
+            {
+                DuplicatePropertyNameHandling = Newtonsoft.Json.Linq.DuplicatePropertyNameHandling.Error
+            });
+        }
+        finally
+        {
+            reader.DateParseHandling = dateParseHandling;
+        }
+
+        var property = FindDiscriminator(data);
+        if (property == null || property.Value.Type != Newtonsoft.Json.Linq.JTokenType.String ||
+            !((string{% if GenerateNullableReferenceTypes %}?{% endif %})property.Value is string key) || !_types.TryGetValue(key, out var subtype) ||
+            !objectType.IsAssignableFrom(subtype))
+        {
+            throw new Newtonsoft.Json.JsonSerializationException("Missing or invalid oneOf discriminator '" + _discriminator + "'.");
+        }
+
+        var contract = serializer.ContractResolver.ResolveContract(subtype);
+        var objectContract = contract as Newtonsoft.Json.Serialization.JsonObjectContract;
+        if (objectContract?.Properties.GetProperty(_discriminator, System.StringComparison.Ordinal) == null)
+        {
+            property.Remove();
+        }
+
+        RejectReservedMetadata(data);
+
+        // A text reader restores normal typed/custom converter reads after discriminator inspection.
+        using (var buffer = new Newtonsoft.Json.JsonTextReader(new System.IO.StringReader(data.ToString(Newtonsoft.Json.Formatting.None))))
+        {
+            buffer.Culture = reader.Culture;
+            buffer.DateParseHandling = dateParseHandling;
+            buffer.DateTimeZoneHandling = reader.DateTimeZoneHandling;
+            buffer.DateFormatString = reader.DateFormatString;
+            buffer.FloatParseHandling = floatParseHandling;
+            buffer.MaxDepth = reader.MaxDepth;
+
+            var previous = _skipRead;
+            try
+            {
+                _skipRead = contract.Converter as JsonOneOfInheritanceConverter;
+                var result = serializer.Deserialize(buffer, subtype);
+                if (result == null || result.GetType() != subtype)
+                    throw new Newtonsoft.Json.JsonSerializationException("The oneOf value did not deserialize to the mapped type.");
+                return result;
+            }
+            finally
+            {
+                _skipRead = previous;
+            }
+        }
+    }
+
+    public override void WriteJson(Newtonsoft.Json.JsonWriter writer, object{% if GenerateNullableReferenceTypes %}?{% endif %} value, Newtonsoft.Json.JsonSerializer serializer)
+    {
+        if (value == null)
+        {
+            writer.WriteNull();
+            return;
+        }
+
+        var subtype = value.GetType();
+        if (!_keys.TryGetValue(subtype, out var key))
+            throw new Newtonsoft.Json.JsonSerializationException("The runtime type is not mapped for oneOf inheritance.");
+
+        var previous = _skipWrite;
+        using (var buffer = new ObjectWriter())
+        {
+            try
+            {
+                _skipWrite = serializer.ContractResolver.ResolveContract(subtype).Converter as JsonOneOfInheritanceConverter;
+                serializer.Serialize(buffer, value, subtype);
+            }
+            finally
+            {
+                _skipWrite = previous;
+            }
+
+            var data = buffer.Token as Newtonsoft.Json.Linq.JObject;
+            if (data == null)
+                throw new Newtonsoft.Json.JsonSerializationException("Expected an object for oneOf inheritance.");
+
+            var property = FindDiscriminator(data);
+            if (property != null)
+            {
+                if (property.Value.Type != Newtonsoft.Json.Linq.JTokenType.String ||
+                    !string.Equals((string{% if GenerateNullableReferenceTypes %}?{% endif %})property.Value, key, System.StringComparison.Ordinal))
+                {
+                    throw new Newtonsoft.Json.JsonSerializationException("Conflicting oneOf discriminator '" + _discriminator + "'.");
+                }
+                property.Remove();
+            }
+
+            RejectReservedMetadata(data);
+            data.AddFirst(new Newtonsoft.Json.Linq.JProperty(_discriminator, key));
+            data.WriteTo(writer);
+        }
+    }
+
+    private Newtonsoft.Json.Linq.JProperty{% if GenerateNullableReferenceTypes %}?{% endif %} FindDiscriminator(Newtonsoft.Json.Linq.JObject data)
+    {
+        Newtonsoft.Json.Linq.JProperty{% if GenerateNullableReferenceTypes %}?{% endif %} result = null;
+        foreach (var property in data.Properties())
+        {
+            if (string.Equals(property.Name, _discriminator, System.StringComparison.Ordinal))
+                result = property;
+            else if (string.Equals(property.Name, _discriminator, System.StringComparison.OrdinalIgnoreCase))
+                throw new Newtonsoft.Json.JsonSerializationException("Incorrectly cased oneOf discriminator '" + _discriminator + "'.");
+        }
+        return result;
+    }
+
+    private static void RejectReservedMetadata(Newtonsoft.Json.Linq.JObject data)
+    {
+        foreach (var token in data.Descendants())
+        {
+            if (token is Newtonsoft.Json.Linq.JProperty property &&
+                (property.Name == "$type" || property.Name == "$ref" || property.Name == "$id" || property.Name == "$values"))
+            {
+                throw new Newtonsoft.Json.JsonSerializationException("Unexpected Json.NET metadata on a oneOf value.");
+            }
+        }
+    }
+
+    // A normal JTokenWriter replaces repeated properties. Refuse them at this object boundary.
+    private sealed class ObjectWriter : Newtonsoft.Json.Linq.JTokenWriter
+    {
+        private readonly System.Collections.Generic.HashSet<string> _properties =
+            new System.Collections.Generic.HashSet<string>(System.StringComparer.Ordinal);
+
+        public override void WritePropertyName(string name)
+        {
+            if (Top == 1 && !_properties.Add(name))
+                throw new Newtonsoft.Json.JsonSerializationException("Duplicate property on a oneOf value.");
+
+            base.WritePropertyName(name);
+        }
+    }
+}
