@@ -15,7 +15,12 @@ namespace NJsonSchema.CodeGeneration.CSharp
     {
         private readonly Dictionary<JsonSchema, CSharpOneOfClassifier.Selection> _oneOfSelections = [];
         private readonly Dictionary<JsonSchema, CSharpOneOfClassifier.Selection> _strictOneOfMappings = [];
+        internal const string StrictInheritanceConverterName = "JsonOneOfInheritanceConverter";
+        internal const string StrictSystemTextJsonConverterName = "JsonOneOfSystemTextJsonConverter";
+        internal const string OneOfBufferName = "JsonOneOfBuffer";
+
         private readonly List<CSharpOneOfClassifier.Selection> _inlineUnions = [];
+        private readonly List<CSharpOneOfClassifier.Selection> _namedUnions = [];
         private readonly HashSet<JsonSchema> _namedUnionSchemas = [];
         private readonly HashSet<JsonSchema> _ordinaryTypeUsages = [];
 
@@ -34,6 +39,19 @@ namespace NJsonSchema.CodeGeneration.CSharp
         {
             Settings = settings;
             ExceptionSchema = exceptionSchema;
+            if (settings.OneOfResolutionMode == CSharpOneOfResolutionMode.Polymorphic)
+            {
+                if (settings.JsonLibrary == CSharpJsonLibrary.NewtonsoftJson)
+                {
+                    ReserveTypeName(StrictInheritanceConverterName);
+                    ReserveTypeName(OneOfBufferName);
+                }
+                else
+                {
+                    ReserveTypeName(StrictSystemTextJsonConverterName);
+                    ReserveTypeName(StrictSystemTextJsonConverterName + "Attribute");
+                }
+            }
         }
 
         /// <summary>Gets the exception schema.</summary>
@@ -251,6 +269,24 @@ namespace NJsonSchema.CodeGeneration.CSharp
 
         internal int StrictOneOfMappingCount => _strictOneOfMappings.Count;
 
+        internal void ValidateStrictOneOfHierarchies()
+        {
+            foreach (var type in Types)
+            {
+                foreach (var baseType in _strictOneOfMappings.Keys)
+                {
+                    if (type.Key != baseType && type.Key.AllOf.Count != 0 &&
+                        CSharpOneOfClassifier.IsOrInherits(type.Key, baseType, type.Value) &&
+                        (CSharpOneOfClassifier.GetOwnDiscriminator(type.Key) != null || _strictOneOfMappings.ContainsKey(type.Key)))
+                    {
+                        throw CSharpOneOfClassifier.Unsupported(type.Value,
+                            "a descendant declares a converter that would override the common base's strict discriminator mapping");
+                    }
+                }
+            }
+        }
+
+
         internal bool TryGetStrictOneOfMapping(JsonSchema schema, out IReadOnlyDictionary<string, JsonSchema> mapping)
         {
             _strictOneOfMappings.TryGetValue(schema, out var selection);
@@ -312,8 +348,10 @@ namespace NJsonSchema.CodeGeneration.CSharp
 
                     if (!_namedUnionSchemas.Contains(selection.Schema))
                     {
-                        var compatible = _inlineUnions.Find(candidate => candidate.Discriminator == selection.Discriminator &&
-                            CSharpOneOfClassifier.SameMapping(candidate.Mapping!, mapping));
+                        bool Matches(CSharpOneOfClassifier.Selection candidate) => candidate.Discriminator == selection.Discriminator &&
+                            CSharpOneOfClassifier.SameMapping(candidate.Mapping!, mapping);
+
+                        var compatible = _namedUnions.Find(Matches) ?? _inlineUnions.Find(Matches);
                         if (compatible != null)
                         {
                             selection = new CSharpOneOfClassifier.Selection(compatible.Schema, selection.AllowsNull,
@@ -324,7 +362,11 @@ namespace NJsonSchema.CodeGeneration.CSharp
                             _inlineUnions.Add(selection);
                         }
                     }
-
+                    else
+                    {
+                        // Preserve distinct component identities for named unions, but reuse them for equivalent inline usages.
+                        _namedUnions.Add(selection);
+                    }
                 }
                 else
                 {

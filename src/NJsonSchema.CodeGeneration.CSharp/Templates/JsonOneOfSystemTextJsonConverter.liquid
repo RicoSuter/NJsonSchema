@@ -1,0 +1,177 @@
+[System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "{{ ToolchainVersion }}")]
+[System.AttributeUsage(System.AttributeTargets.Class, Inherited = false)]
+internal sealed class JsonOneOfSystemTextJsonConverterAttribute : System.Text.Json.Serialization.JsonConverterAttribute
+{
+    private readonly System.Type _converterType;
+    private readonly string _discriminator;
+    private readonly string[] _keys;
+    private readonly System.Type[] _types;
+
+    public JsonOneOfSystemTextJsonConverterAttribute(System.Type converterType, string discriminator, string[] keys, System.Type[] types)
+    {
+        _converterType = converterType;
+        _discriminator = discriminator;
+        _keys = keys;
+        _types = types;
+    }
+
+    public override System.Text.Json.Serialization.JsonConverter CreateConverter(System.Type typeToConvert)
+    {
+        return (System.Text.Json.Serialization.JsonConverter)System.Activator.CreateInstance(_converterType, _discriminator, _keys, _types){% if GenerateNullableReferenceTypes %}!{% endif %};
+    }
+}
+
+[System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "{{ ToolchainVersion }}")]
+internal sealed class JsonOneOfSystemTextJsonConverter<TBase> : System.Text.Json.Serialization.JsonConverter<TBase>
+    where TBase : class
+{
+    private readonly string _discriminator;
+    private readonly System.Collections.Generic.Dictionary<string, System.Type> _types;
+    private readonly System.Collections.Generic.Dictionary<System.Type, string> _keys;
+
+    // Each concrete serialization uses a fresh writer. Preserve cycle detection across those calls.
+    [System.ThreadStatic]
+    private static WriteFrame{% if GenerateNullableReferenceTypes %}?{% endif %} _activeWrite;
+
+    public JsonOneOfSystemTextJsonConverter(string discriminator, string[] keys, System.Type[] types)
+    {
+        _discriminator = discriminator;
+        _types = new System.Collections.Generic.Dictionary<string, System.Type>(System.StringComparer.Ordinal);
+        _keys = new System.Collections.Generic.Dictionary<System.Type, string>();
+        for (var i = 0; i < keys.Length; i++)
+        {
+            _types.Add(keys[i], types[i]);
+            _keys.Add(types[i], keys[i]);
+        }
+    }
+
+    public override TBase{% if GenerateNullableReferenceTypes %}?{% endif %} Read(ref System.Text.Json.Utf8JsonReader reader, System.Type typeToConvert, System.Text.Json.JsonSerializerOptions options)
+    {
+        CheckOptions(options);
+        using (var document = System.Text.Json.JsonDocument.ParseValue(ref reader))
+        {
+            var data = document.RootElement;
+            var key = ReadDiscriminator(data);
+            if (key == null || !_types.TryGetValue(key, out var subtype))
+                throw new System.Text.Json.JsonException("Missing or unknown oneOf discriminator '" + _discriminator + "'.");
+
+            var contract = options.GetTypeInfo(subtype);
+            object{% if GenerateNullableReferenceTypes %}?{% endif %} result;
+            if (HasDiscriminatorMember(contract))
+            {
+                result = System.Text.Json.JsonSerializer.Deserialize(data, contract);
+            }
+            else
+            {
+                var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+                using (var writer = new System.Text.Json.Utf8JsonWriter(buffer))
+                {
+                    writer.WriteStartObject();
+                    foreach (var property in data.EnumerateObject())
+                    {
+                        if (!property.NameEquals(_discriminator))
+                            property.WriteTo(writer);
+                    }
+                    writer.WriteEndObject();
+                }
+                result = System.Text.Json.JsonSerializer.Deserialize(buffer.WrittenSpan, contract);
+            }
+
+            if (result == null || result.GetType() != subtype)
+                throw new System.Text.Json.JsonException("The oneOf value did not deserialize to the mapped type.");
+            return (TBase)result;
+        }
+    }
+
+    public override void Write(System.Text.Json.Utf8JsonWriter writer, TBase value, System.Text.Json.JsonSerializerOptions options)
+    {
+        CheckOptions(options);
+        var subtype = value.GetType();
+        if (!_keys.TryGetValue(subtype, out var key))
+            throw new System.Text.Json.JsonException("The runtime type is not mapped for oneOf inheritance.");
+
+        var previous = _activeWrite;
+        for (var frame = previous; frame != null; frame = frame.Parent)
+        {
+            if (object.ReferenceEquals(frame.Value, value))
+                throw new System.Text.Json.JsonException("A cycle was detected on a oneOf value.");
+        }
+
+        try
+        {
+            _activeWrite = new WriteFrame(value, previous);
+            var data = System.Text.Json.JsonSerializer.SerializeToElement(value, options.GetTypeInfo(subtype));
+            var existing = ReadDiscriminator(data);
+            if (existing != null && !string.Equals(existing, key, System.StringComparison.Ordinal))
+                throw new System.Text.Json.JsonException("Conflicting oneOf discriminator '" + _discriminator + "'.");
+
+            writer.WriteStartObject();
+            writer.WriteString(_discriminator, key);
+            foreach (var property in data.EnumerateObject())
+            {
+                if (!property.NameEquals(_discriminator))
+                    property.WriteTo(writer);
+            }
+            writer.WriteEndObject();
+        }
+        finally
+        {
+            _activeWrite = previous;
+        }
+    }
+
+    private string{% if GenerateNullableReferenceTypes %}?{% endif %} ReadDiscriminator(System.Text.Json.JsonElement data)
+    {
+        if (data.ValueKind != System.Text.Json.JsonValueKind.Object)
+            throw new System.Text.Json.JsonException("Expected an object for oneOf inheritance.");
+
+        var names = new System.Collections.Generic.HashSet<string>(System.StringComparer.Ordinal);
+        string{% if GenerateNullableReferenceTypes %}?{% endif %} key = null;
+        foreach (var property in data.EnumerateObject())
+        {
+            var name = property.Name;
+            if (!names.Add(name))
+                throw new System.Text.Json.JsonException("Duplicate property on a oneOf value: '" + name + "'.");
+
+            if (string.Equals(name, _discriminator, System.StringComparison.Ordinal))
+            {
+                if (property.Value.ValueKind != System.Text.Json.JsonValueKind.String)
+                    throw new System.Text.Json.JsonException("Expected a string oneOf discriminator '" + _discriminator + "'.");
+                key = property.Value.GetString();
+            }
+            else if (string.Equals(name, _discriminator, System.StringComparison.OrdinalIgnoreCase))
+            {
+                throw new System.Text.Json.JsonException("Incorrectly cased oneOf discriminator '" + _discriminator + "'.");
+            }
+        }
+        return key;
+    }
+
+    private bool HasDiscriminatorMember(System.Text.Json.Serialization.Metadata.JsonTypeInfo contract)
+    {
+        foreach (var property in contract.Properties)
+        {
+            if (property.Name == _discriminator && !property.IsExtensionData)
+                return true;
+        }
+        return false;
+    }
+
+    private static void CheckOptions(System.Text.Json.JsonSerializerOptions options)
+    {
+        if (options.ReferenceHandler != null)
+            throw new System.NotSupportedException("Strict oneOf inheritance does not support System.Text.Json reference handling across buffered values.");
+    }
+
+    private sealed class WriteFrame
+    {
+        public WriteFrame(TBase value, WriteFrame{% if GenerateNullableReferenceTypes %}?{% endif %} parent)
+        {
+            Value = value;
+            Parent = parent;
+        }
+
+        public TBase Value { get; }
+        public WriteFrame{% if GenerateNullableReferenceTypes %}?{% endif %} Parent { get; }
+    }
+}

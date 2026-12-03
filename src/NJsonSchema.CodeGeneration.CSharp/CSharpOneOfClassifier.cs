@@ -97,7 +97,18 @@ namespace NJsonSchema.CodeGeneration.CSharp
 
                 if (members.Length > 1)
                 {
-                    return SelectPolymorphic(schema, members, allowsNull, hint);
+                    var selection = SelectPolymorphic(schema, members, allowsNull, hint);
+                    if (!HasOnlyRedundantDiscriminatorProperty(schema, selection, members, hint))
+                    {
+                        throw Unsupported(hint, "properties next to oneOf must repeat the discriminator schema inherited by every alternative");
+                    }
+
+                    return selection;
+                }
+
+                if (schema.Properties.Count != 0)
+                {
+                    throw Unsupported(hint, "properties next to a single non-null oneOf alternative cannot be represented by the generated type");
                 }
 
                 if (schema.Type.IsObject() && (members[0].Type & ~JsonObjectType.Null) is not (JsonObjectType.None or JsonObjectType.Object))
@@ -148,6 +159,29 @@ namespace NJsonSchema.CodeGeneration.CSharp
             }
 
             return new Selection(union, allowsNull, local.PropertyName, wrapperMapping, wrapper: true);
+        }
+
+        private static bool HasOnlyRedundantDiscriminatorProperty(JsonSchema union, Selection selection,
+            JsonSchema[] members, string? hint)
+        {
+            if (union.Properties.Count == 0)
+            {
+                return true;
+            }
+
+            if (union.Properties.Count != 1 || selection.Discriminator is not { } name ||
+                !union.Properties.TryGetValue(name, out var property) || property.Reference == null ||
+                property.Properties.Count != 0 || HasSiblingConstraints(property) || property.OneOf.Count != 0 || property.Default != null)
+            {
+                return false;
+            }
+
+            // A reference to exactly the same discriminator schema adds no property constraint.
+            // Do not infer equivalence from similarly shaped or independently declared schemas.
+            var discriminatorSchema = Dereference(property, hint);
+            return members.All(member => GetDiscriminatorPropertyScopes(GetAncestry(member, hint))
+                .Any(part => part.Properties.TryGetValue(name, out var memberProperty) &&
+                    Dereference(memberProperty, hint) == discriminatorSchema));
         }
 
         // Match the class template's emitted converter, including an inline allOf fragment.
@@ -245,7 +279,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
         {
             var isRequired = false;
             var hasProperty = false;
-            foreach (var schema in ancestry.SelectMany(static item => new[] { item }.Concat(item.AllOf.Where(static part => part.Reference == null))))
+            foreach (var schema in GetDiscriminatorPropertyScopes(ancestry))
             {
                 isRequired |= schema.RequiredProperties.Contains(key);
                 if (!schema.Properties.TryGetValue(key, out var property))
@@ -265,6 +299,9 @@ namespace NJsonSchema.CodeGeneration.CSharp
             return isRequired && hasProperty;
         }
 
+        private static IEnumerable<JsonSchema> GetDiscriminatorPropertyScopes(List<JsonSchema> ancestry) =>
+            ancestry.SelectMany(static item => new[] { item }.Concat(item.AllOf.Where(static part => part.Reference == null)));
+
         private static bool IsObjectAlternative(JsonSchema schema) =>
             (schema.Type == JsonObjectType.None || (schema.Type & ~JsonObjectType.Null) == JsonObjectType.Object) &&
             (schema.Properties.Count != 0 || schema.AllOf.Count != 0 || schema.DiscriminatorObject != null) &&
@@ -283,7 +320,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
         private static bool HasSiblingConstraints(JsonSchema schema) =>
             (schema.Type & ~JsonObjectType.Null) is not (JsonObjectType.None or JsonObjectType.Object) ||
             schema.AllOf.Count != 0 || schema.AnyOf.Count != 0 || schema.Not != null || schema.IsEnumeration ||
-            schema.Properties.Count != 0 || schema.RequiredProperties.Count != 0 || schema.PatternProperties.Count != 0 ||
+            schema.RequiredProperties.Count != 0 || schema.PatternProperties.Count != 0 ||
             schema.AdditionalPropertiesSchema != null || !schema.AllowAdditionalProperties || schema.Format != null ||
             schema.MinProperties != 0 || schema.MaxProperties != 0 || schema.MinItems != 0 || schema.MaxItems != 0 ||
             schema.MinLength != null || schema.MaxLength != null || schema.Pattern != null || schema.MultipleOf != null ||

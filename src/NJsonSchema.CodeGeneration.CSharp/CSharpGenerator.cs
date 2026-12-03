@@ -56,6 +56,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
                 // Re-emit with all strict mappings available, including bases rendered before a later property.
                 baseArtifacts = base.GenerateTypes();
             }
+            _resolver.ValidateStrictOneOfHierarchies();
             var artifacts = new List<CodeArtifact>();
 
             if (baseArtifacts.Any(r => r.Code.Contains("JsonInheritanceConverter")))
@@ -73,16 +74,17 @@ namespace NJsonSchema.CodeGeneration.CSharp
                 }
             }
 
-            if (baseArtifacts.Any(r => r.Code.Contains("typeof(JsonOneOfInheritanceConverter)")) &&
-                Settings.ExcludedTypeNames?.Contains("JsonOneOfInheritanceConverter") != true)
+            const string strictConverter = CSharpTypeResolver.StrictInheritanceConverterName;
+            const string oneOfBuffer = CSharpTypeResolver.OneOfBufferName;
+            if (baseArtifacts.Any(r => r.Code.Contains("typeof(" + strictConverter + ")") || r.Code.Contains(oneOfBuffer + ".")))
             {
-                if (_resolver.Types.Values.Contains("JsonOneOfInheritanceConverter", StringComparer.Ordinal))
-                {
-                    throw CSharpOneOfClassifier.Unsupported("JsonOneOfInheritanceConverter", "a DTO name conflicts with the strict inheritance converter");
-                }
+                AddOneOfUtility(strictConverter, oneOfBuffer);
+            }
 
-                var template = Settings.TemplateFactory.CreateTemplate("CSharp", "JsonOneOfInheritanceConverter", new JsonInheritanceConverterTemplateModel(Settings));
-                artifacts.Add(new CodeArtifact("JsonOneOfInheritanceConverter", CodeArtifactType.Class, CodeArtifactLanguage.CSharp, CodeArtifactCategory.Utility, template));
+            const string strictSystemTextJsonConverter = CSharpTypeResolver.StrictSystemTextJsonConverterName;
+            if (baseArtifacts.Any(r => r.Code.Contains("typeof(" + strictSystemTextJsonConverter + "<")))
+            {
+                AddOneOfUtility(strictSystemTextJsonConverter, strictSystemTextJsonConverter + "Attribute");
             }
 
             if (baseArtifacts.Any(r => r.Code.Contains("DateFormatConverter")))
@@ -95,6 +97,22 @@ namespace NJsonSchema.CodeGeneration.CSharp
             }
 
             return baseArtifacts.Concat(artifacts);
+
+            void AddOneOfUtility(string name, string companionName)
+            {
+                if (Settings.ExcludedTypeNames?.Contains(name) == true)
+                {
+                    return;
+                }
+
+                if (_resolver.Types.Values.Any(typeName => typeName == name || typeName == companionName))
+                {
+                    throw CSharpOneOfClassifier.Unsupported(name, "a custom type name conflicts with oneOf serialization support");
+                }
+
+                var template = Settings.TemplateFactory.CreateTemplate("CSharp", name, new JsonInheritanceConverterTemplateModel(Settings));
+                artifacts.Add(new CodeArtifact(name, CodeArtifactType.Class, CodeArtifactLanguage.CSharp, CodeArtifactCategory.Utility, template));
+            }
         }
 
         /// <inheritdoc />

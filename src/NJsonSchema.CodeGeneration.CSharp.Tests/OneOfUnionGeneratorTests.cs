@@ -38,11 +38,15 @@ public class OneOfUnionGeneratorTests
             }
             """));
         var artifact = Generate("TryGet", "internal", Mapping, nullable: true);
+        var settings = new CSharpGeneratorSettings { GenerateNullableReferenceTypes = true };
+        var support = settings.TemplateFactory.CreateTemplate("CSharp", "JsonOneOfInheritanceConverter",
+            new NJsonSchema.CodeGeneration.CSharp.Models.JsonInheritanceConverterTemplateModel(settings)).Render();
         return CSharpCompiler.AssertCompile($$"""
             #nullable enable
             namespace Separate.Contracts
             {
                 {{artifact.Code}}
+                {{support}}
                 {{dtoTypes}}
                 public class UnmappedSubtype : PayloadWriter { }
                 [global::Newtonsoft.Json.JsonConverter(typeof(global::Newtonsoft.Json.Converters.StringEnumConverter))]

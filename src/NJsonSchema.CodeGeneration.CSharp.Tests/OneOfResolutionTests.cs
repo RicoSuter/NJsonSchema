@@ -346,6 +346,75 @@ namespace NJsonSchema.CodeGeneration.Tests.CSharp
             Assert.DoesNotContain("sealed partial class MaybeChoice", code);
         }
 
+        [Fact]
+        public async Task Equivalent_inline_union_reuses_its_named_wrapper()
+        {
+            var code = await GenerateAsync("""
+                {
+                  "type": "object",
+                  "properties": {
+                    "inline": {
+                      "oneOf": [{ "$ref": "#/definitions/Right" }, { "$ref": "#/definitions/Left" }, { "type": "null" }],
+                      "discriminator": { "propertyName": "kind", "mapping": { "r": "#/definitions/Right", "l": "#/definitions/Left" } }
+                    },
+                    "named": { "$ref": "#/definitions/Selection" }
+                  },
+                  "definitions": {
+                    "Selection": {
+                      "oneOf": [{ "$ref": "#/definitions/Left" }, { "$ref": "#/definitions/Right" }],
+                      "discriminator": { "propertyName": "kind", "mapping": { "l": "#/definitions/Left", "r": "#/definitions/Right" } }
+                    },
+                    "Left": { "type": "object", "required": ["kind"], "properties": { "kind": { "type": "string" } } },
+                    "Right": { "type": "object", "required": ["kind"], "properties": { "kind": { "type": "string" } } }
+                  }
+                }
+                """, nullableReferenceTypes: true);
+
+            AssertPropertyType(code, "Selection?", "Inline");
+            AssertPropertyType(code, "Selection", "Named");
+            Assert.DoesNotContain("sealed partial class Inline", code);
+        }
+
+        [Fact]
+        public async Task Helper_name_cannot_collide_with_a_generated_DTO()
+        {
+            var json = Newtonsoft.Json.Linq.JObject.Parse(CreateAnimalUnion("Dog", "Cat"));
+            json["definitions"]["JsonOneOfInheritanceConverter"] = Newtonsoft.Json.Linq.JObject.Parse(
+                """{ "type": "object", "properties": { "dtoValue": { "type": "string" } } }""");
+            var code = await GenerateAsync(json.ToString());
+
+            Assert.Contains("internal sealed class JsonOneOfInheritanceConverter :", code);
+            Assert.Contains("partial class JsonOneOfInheritanceConverter2", code);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task Union_discriminator_property_must_repeat_the_inherited_schema(bool sameReference)
+        {
+            var json = Newtonsoft.Json.Linq.JObject.Parse(CreateAnimalUnion("Dog", "Cat"));
+            json["definitions"]["DiscriminatorValue"] = Newtonsoft.Json.Linq.JObject.Parse(
+                """{ "type": "string", "enum": ["dog", "cat"] }""");
+            json["definitions"]["DifferentDiscriminatorValue"] = Newtonsoft.Json.Linq.JObject.Parse(
+                """{ "type": "string", "enum": ["dog"] }""");
+            json["definitions"]["Animal"]["properties"]["kind"] = new Newtonsoft.Json.Linq.JObject { ["$ref"] = "#/definitions/DiscriminatorValue" };
+            var sibling = sameReference ? "DiscriminatorValue" : "DifferentDiscriminatorValue";
+            json["properties"]["Pet"]["properties"] = new Newtonsoft.Json.Linq.JObject
+            {
+                ["kind"] = new Newtonsoft.Json.Linq.JObject { ["$ref"] = "#/definitions/" + sibling }
+            };
+
+            if (sameReference)
+            {
+                AssertPropertyType(await GenerateAsync(json.ToString()), "Animal", "Pet");
+            }
+            else
+            {
+                var error = await Assert.ThrowsAsync<InvalidOperationException>(() => GenerateAsync(json.ToString()));
+                Assert.Contains("must repeat the discriminator schema", error.GetBaseException().Message);
+            }
+        }
+
         [Theory]
         [InlineData("Animal")]
         [InlineData("Dog")]

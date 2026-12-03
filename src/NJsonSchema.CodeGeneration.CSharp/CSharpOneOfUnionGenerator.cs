@@ -43,7 +43,6 @@ namespace NJsonSchema.CodeGeneration.CSharp
                 .Select(pair => (Key: ConversionUtilities.ConvertToStringLiteral(pair.Key, "\"", "\""), Type: pair.Value))
                 .ToArray();
             var converter = NestedTypeName("OneOfJsonConverter");
-            var payloadWriter = NestedTypeName("PayloadWriter");
             var tryGet = MemberName("TryGet");
             var valueField = MemberName("_value");
             var keyField = MemberName("_key");
@@ -98,6 +97,12 @@ namespace NJsonSchema.CodeGeneration.CSharp
                             if (reader.TokenType == global::Newtonsoft.Json.JsonToken.Null)
                                 return null;
 
+                            using (JsonOneOfBuffer.EnterRead())
+                                return ReadObject(reader, serializer);
+                        }
+
+                        private static object ReadObject(global::Newtonsoft.Json.JsonReader reader, global::Newtonsoft.Json.JsonSerializer serializer)
+                        {
                             // Leave date-like discriminators as strings. Preserve the caller's FloatParseHandling:
                             // Decimal preserves high precision, while Double has a wider representable range.
                             var dateParseHandling = reader.DateParseHandling;
@@ -105,10 +110,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
                             try
                             {
                                 reader.DateParseHandling = global::Newtonsoft.Json.DateParseHandling.None;
-                                payload = global::Newtonsoft.Json.Linq.JObject.Load(reader, new global::Newtonsoft.Json.Linq.JsonLoadSettings
-                                {
-                                    DuplicatePropertyNameHandling = global::Newtonsoft.Json.Linq.DuplicatePropertyNameHandling.Error
-                                });
+                                payload = JsonOneOfBuffer.Load(reader);
                             }
                             finally
                             {
@@ -163,13 +165,19 @@ namespace NJsonSchema.CodeGeneration.CSharp
                                 return;
                             }
 
-                            var union = ({{typeName}})value;
-                            using (var buffer = new {{payloadWriter}}())
+                            using (JsonOneOfBuffer.EnterWrite())
+                                WriteObject(writer, ({{typeName}})value, serializer);
+                        }
+
+                        private static void WriteObject(global::Newtonsoft.Json.JsonWriter writer, {{typeName}} union, global::Newtonsoft.Json.JsonSerializer serializer)
+                        {
+                            using (var buffer = new JsonOneOfBuffer.ObjectWriter())
                             {
                                 serializer.Serialize(buffer, union.{{valueField}});
                                 if (!(buffer.Token is global::Newtonsoft.Json.Linq.JObject payload))
                                     throw new global::Newtonsoft.Json.JsonSerializationException("A oneOf DTO must serialize to a JSON object.");
 
+                                JsonOneOfBuffer.CheckWrittenObject(payload);
                                 var discriminator = ReadDiscriminator(payload);
                                 if (discriminator != union.{{keyField}})
                                     throw new global::Newtonsoft.Json.JsonSerializationException("The DTO discriminator does not match the selected oneOf alternative.");
@@ -205,18 +213,6 @@ namespace NJsonSchema.CodeGeneration.CSharp
                                 {
                                     throw new global::Newtonsoft.Json.JsonSerializationException("Unexpected Json.NET metadata on a oneOf value.");
                                 }
-                            }
-                        }
-
-                        private sealed class {{payloadWriter}} : global::Newtonsoft.Json.Linq.JTokenWriter
-                        {
-                            public override void WritePropertyName(string name)
-                            {
-                                // JTokenWriter normally replaces duplicate properties. Reject them at the DTO root.
-                                if (Top == 1 && Token is global::Newtonsoft.Json.Linq.JObject payload && payload.Property(name) != null)
-                                    throw new global::Newtonsoft.Json.JsonSerializationException("The oneOf payload contains a duplicate property.");
-
-                                base.WritePropertyName(name);
                             }
                         }
                     }

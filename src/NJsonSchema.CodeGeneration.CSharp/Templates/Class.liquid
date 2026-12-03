@@ -5,7 +5,11 @@
 {%- endif -%}
 {%- assign strictOneOfTypes = StrictOneOfTypes -%}
 {%- if strictOneOfTypes -%}
+{%- if UseSystemTextJson -%}
+[JsonOneOfSystemTextJsonConverterAttribute(typeof(JsonOneOfSystemTextJsonConverter<{{ ClassName }}>), {{ StrictOneOfDiscriminator | literal }},
+{%- else -%}
 [Newtonsoft.Json.JsonConverter(typeof(JsonOneOfInheritanceConverter), {{ StrictOneOfDiscriminator | literal }},
+{%- endif %}
     new string[] { {% for member in strictOneOfTypes %}{{ member.Key | literal }}{% unless forloop.last %}, {% endunless %}{% endfor %} },
     new System.Type[] { {% for member in strictOneOfTypes %}typeof({{ member.Value }}){% unless forloop.last %}, {% endunless %}{% endfor %} })]
 {%- elsif HasDiscriminator -%}
@@ -13,7 +17,7 @@
 {%- if UseSystemTextJsonPolymorphicSerialization -%}
 [System.Text.Json.Serialization.JsonPolymorphic(TypeDiscriminatorPropertyName = "{{ Discriminator }}")]
 {%- else -%}
-[JsonInheritanceConverter(typeof({{ ClassName }}), "{{ Discriminator }}")]
+[JsonInheritanceConverter(typeof({{ ClassName }}), {% if EscapeJsonInheritanceLiterals %}{{ Discriminator | literal }}{% else %}"{{ Discriminator }}"{% endif %})]
 {%- endif -%}
 {%- else -%}
 [Newtonsoft.Json.JsonConverter(typeof(JsonInheritanceConverter), {% if EscapeJsonInheritanceLiterals %}{{ Discriminator | literal }}{% else %}"{{ Discriminator }}"{% endif %})]
