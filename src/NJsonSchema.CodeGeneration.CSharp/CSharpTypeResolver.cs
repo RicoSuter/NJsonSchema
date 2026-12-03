@@ -91,7 +91,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
                 isNullable = true;
             }
 
-            var selection = SelectOneOf(schema, typeNameHint);
+            var selection = SelectUnion(schema, typeNameHint);
             if (selection != null)
             {
                 isNullable |= selection.AllowsNull || CSharpOneOfClassifier.AllowsNull(schema);
@@ -217,7 +217,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
                 schema = CSharpOneOfClassifier.Dereference(schema, null);
                 if (isUsage)
                 {
-                    if (schema.OneOf.Count == 0)
+                    if (!CSharpOneOfClassifier.IsUnion(schema))
                     {
                         _ordinaryTypeUsages.Add(schema);
                     }
@@ -270,7 +270,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
             // Reserve real component names before a union or reference alias can name one of them.
             var components = definitions.Select(pair => (pair.Key, Original: pair.Value,
                 Target: CSharpOneOfClassifier.Dereference(pair.Value, pair.Key))).ToArray();
-            foreach (var component in components.Where(static component => component.Target.OneOf.Count == 0))
+            foreach (var component in components.Where(static component => !CSharpOneOfClassifier.IsUnion(component.Target)))
             {
                 var schema = component.Target.ActualSchema;
                 if (IsDefinitionTypeSchema(schema))
@@ -279,13 +279,13 @@ namespace NJsonSchema.CodeGeneration.CSharp
                 }
             }
 
-            foreach (var component in components.Where(static component => component.Target.OneOf.Count != 0 && component.Target == component.Original))
+            foreach (var component in components.Where(static component => CSharpOneOfClassifier.IsUnion(component.Target) && component.Target == component.Original))
             {
                 _namedUnionSchemas.Add(component.Target);
             }
 
-            var selections = components.Where(static component => component.Target.OneOf.Count != 0)
-                .Select(component => (component.Key, component.Original, Selection: SelectOneOf(component.Target, component.Key)!))
+            var selections = components.Where(static component => CSharpOneOfClassifier.IsUnion(component.Target))
+                .Select(component => (component.Key, component.Original, Selection: SelectUnion(component.Target, component.Key)!))
                 .OrderByDescending(static component => component.Original == component.Selection.Schema);
             foreach (var component in selections)
             {
@@ -299,7 +299,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
         /// <inheritdoc />
         public override JsonSchema RemoveNullability(JsonSchema schema)
         {
-            return SelectOneOf(schema, null)?.Schema ?? base.RemoveNullability(schema);
+            return SelectUnion(schema, null)?.Schema ?? base.RemoveNullability(schema);
         }
 
         /// <summary>Determines whether a schema is a binary response in the selected C# resolution mode.</summary>
@@ -308,7 +308,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
         /// <returns>Whether the C# generator should treat the result as binary.</returns>
         public bool IsBinaryResponseSchema(JsonSchema schema, string? typeNameHint)
         {
-            var selection = SelectOneOf(schema, typeNameHint);
+            var selection = SelectUnion(schema, typeNameHint);
             if (selection?.Schema.IsBinary == true)
             {
                 throw CSharpOneOfClassifier.Unsupported(typeNameHint, "binary response schemas cannot be modeled through oneOf");
@@ -319,7 +319,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
 
         internal bool IsNullable(JsonSchema schema, string? hint = null)
         {
-            var selection = SelectOneOf(schema, hint);
+            var selection = SelectUnion(schema, hint);
             if (selection == null)
             {
                 return schema.IsNullable(Settings.SchemaType);
@@ -331,7 +331,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
 
         internal JsonSchema GetPropertyTypeSchema(JsonSchema schema, string hint)
         {
-            var selection = SelectOneOf(schema, hint);
+            var selection = SelectUnion(schema, hint);
             return selection == null ? schema.ActualTypeSchema : selection.Schema;
         }
 
@@ -381,7 +381,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
         private static InvalidOperationException OrdinaryBaseConflict(string? hint) => CSharpOneOfClassifier.Unsupported(hint,
             "the base or a descendant is also used outside the union, so a class-level converter would also change ordinary use");
 
-        private CSharpOneOfClassifier.Selection? SelectOneOf(JsonSchema usage, string? hint)
+        private CSharpOneOfClassifier.Selection? SelectUnion(JsonSchema usage, string? hint)
         {
             if (Settings.OneOfResolutionMode != CSharpOneOfResolutionMode.Polymorphic)
             {
@@ -389,7 +389,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
             }
 
             var schema = CSharpOneOfClassifier.Dereference(usage, hint);
-            if (schema.OneOf.Count == 0)
+            if (!CSharpOneOfClassifier.IsUnion(schema))
             {
                 return null;
             }
@@ -414,13 +414,14 @@ namespace NJsonSchema.CodeGeneration.CSharp
                 {
                     if (Settings.JsonLibrary != CSharpJsonLibrary.NewtonsoftJson)
                     {
-                        throw CSharpOneOfClassifier.Unsupported(hint, "typed union wrappers currently require Newtonsoft.Json");
+                        throw CSharpOneOfClassifier.Unsupported(hint, "typed union wrappers currently require Newtonsoft.Json",
+                            selection.Schema.AnyOf.Count > 1 ? "anyOf" : "oneOf");
                     }
 
                     if (schema != selection.Schema)
                     {
                         // Keep the inner wrapper's own nullability, not that of an enclosing oneOf.
-                        var inner = SelectOneOf(selection.Schema, hint)!;
+                        var inner = SelectUnion(selection.Schema, hint)!;
                         var enclosing = new CSharpOneOfClassifier.Selection(inner.Schema, selection.AllowsNull,
                             inner.Discriminator, inner.Mapping, wrapper: true, inheritedWrapper: inner.IsInheritedWrapper);
                         _oneOfSelections[schema] = enclosing;

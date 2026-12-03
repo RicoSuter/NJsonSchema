@@ -7,10 +7,10 @@
 
 namespace NJsonSchema.CodeGeneration.CSharp
 {
-    /// <summary>Controls how a C# type is selected for a oneOf schema.</summary>
+    /// <summary>Controls how a C# type is selected for oneOf and discriminated anyOf schemas.</summary>
     public enum CSharpOneOfResolutionMode
     {
-        /// <summary>Use the first alternative that does not accept null.</summary>
+        /// <summary>Use the existing C# type resolution behavior.</summary>
         Legacy,
 
         /// <summary>Preserve supported discriminator unions and report unsupported schemas.</summary>

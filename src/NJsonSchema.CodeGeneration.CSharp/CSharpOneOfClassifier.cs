@@ -39,9 +39,10 @@ namespace NJsonSchema.CodeGeneration.CSharp
 
                 if (schema.Reference is { } reference)
                 {
-                    if (schema.OneOf.Count != 0)
+                    if (IsUnion(schema))
                     {
-                        throw Unsupported(hint, "a oneOf next to a $ref is not supported");
+                        var keyword = schema.OneOf.Count != 0 ? "oneOf" : "anyOf";
+                        throw Unsupported(hint, $"{keyword} next to a $ref is not supported", keyword);
                     }
 
                     schema = reference;
@@ -72,6 +73,8 @@ namespace NJsonSchema.CodeGeneration.CSharp
                 return schema;
             }
         }
+
+        internal static bool IsUnion(JsonSchema schema) => schema.OneOf.Count != 0 || schema.AnyOf.Count > 1;
 
         internal static Selection Classify(JsonSchema schema, string? hint)
         {
@@ -122,7 +125,42 @@ namespace NJsonSchema.CodeGeneration.CSharp
                 schema = members[0];
             }
 
-            return new Selection(schema, allowsNull);
+            return schema.AnyOf.Count > 1 ? ClassifyAnyOf(schema, allowsNull, hint) : new Selection(schema, allowsNull);
+        }
+
+        private static Selection ClassifyAnyOf(JsonSchema schema, bool allowsNull, string? hint)
+        {
+            if (HasSiblingConstraints(schema, allowAnyOf: true) || schema.Properties.Count != 0)
+            {
+                throw Unsupported(hint, "constraints next to anyOf cannot be represented by the generated type", "anyOf");
+            }
+
+            var members = schema.AnyOf.Select(branch => Dereference(branch, hint)).ToArray();
+            var memberSet = new HashSet<JsonSchema>(members);
+            if (memberSet.Count != members.Length || members.Any(member => !IsObjectAlternative(member)))
+            {
+                throw Unsupported(hint, "anyOf must contain distinct object DTO alternatives", "anyOf");
+            }
+
+            if (schema.DiscriminatorObject is not { } discriminator || !TryReadMapping(discriminator, memberSet, hint, out var mapping))
+            {
+                throw Unsupported(hint, "object alternatives must have a complete, unambiguous discriminator mapping", "anyOf");
+            }
+
+            var inheritedWrapper = false;
+            foreach (var pair in mapping)
+            {
+                var ancestry = GetAncestry(pair.Value, hint, "anyOf");
+                if (!HasRequiredStringDiscriminator(ancestry, discriminator.PropertyName!, pair.Key))
+                {
+                    throw Unsupported(hint, "each mapped variant must have a required string discriminator consistent with its mapping key", "anyOf");
+                }
+
+                inheritedWrapper |= ancestry.Any(part => GetOwnDiscriminator(part) != null);
+            }
+
+            return new Selection(schema, allowsNull || AllowsNull(schema) || members.Any(AllowsNull),
+                discriminator.PropertyName, mapping, wrapper: true, inheritedWrapper: inheritedWrapper);
         }
 
         private static Selection SelectPolymorphic(JsonSchema union, JsonSchema[] members, bool allowsNull, string? hint)
@@ -211,19 +249,19 @@ namespace NJsonSchema.CodeGeneration.CSharp
             return false;
         }
 
-        private static List<JsonSchema> GetAncestry(JsonSchema schema, string? hint)
+        private static List<JsonSchema> GetAncestry(JsonSchema schema, string? hint, string keyword = "oneOf")
         {
             var result = new List<JsonSchema>();
             while (true)
             {
                 if (result.Count >= MaxDepth || result.Contains(schema))
                 {
-                    throw Unsupported(hint, "allOf inheritance is cyclic or exceeds the supported depth");
+                    throw Unsupported(hint, "allOf inheritance is cyclic or exceeds the supported depth", keyword);
                 }
 
                 if (!IsObjectAlternative(schema))
                 {
-                    throw Unsupported(hint, "each non-null alternative and parent must be an object DTO");
+                    throw Unsupported(hint, "each non-null alternative and parent must be an object DTO", keyword);
                 }
 
                 result.Add(schema);
@@ -235,7 +273,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
                 var parents = schema.AllOf.Where(static item => item.Reference != null).ToArray();
                 if (parents.Length > 1 || parents.Length == 0 && schema.AllOf.Count != 1)
                 {
-                    throw Unsupported(hint, "allOf must have one unambiguous class parent");
+                    throw Unsupported(hint, "allOf must have one unambiguous class parent", keyword);
                 }
 
                 var parent = parents.Length == 1 ? parents[0] : schema.AllOf.First();
@@ -243,7 +281,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
                     ((item.Type & ~JsonObjectType.Null) is not (JsonObjectType.None or JsonObjectType.Object) ||
                      item.AllOf.Count != 0 || item.AnyOf.Count != 0 || item.OneOf.Count != 0 || item.Not != null || item.IsEnumeration)))
                 {
-                    throw Unsupported(hint, "allOf contains an unsupported sibling of the inheritance reference");
+                    throw Unsupported(hint, "allOf contains an unsupported sibling of the inheritance reference", keyword);
                 }
 
                 schema = Dereference(parent, hint);
@@ -320,17 +358,17 @@ namespace NJsonSchema.CodeGeneration.CSharp
             schema.Enumeration.Contains(null) || schema.ExtensionData?.TryGetValue("nullable", out var value) == true &&
             bool.TryParse(value?.ToString(), out var nullable) && nullable;
 
-        private static bool HasSiblingConstraints(JsonSchema schema) =>
+        private static bool HasSiblingConstraints(JsonSchema schema, bool allowAnyOf = false) =>
             (schema.Type & ~JsonObjectType.Null) is not (JsonObjectType.None or JsonObjectType.Object) ||
-            schema.AllOf.Count != 0 || schema.AnyOf.Count != 0 || schema.Not != null || schema.IsEnumeration ||
+            schema.AllOf.Count != 0 || (!allowAnyOf && schema.AnyOf.Count != 0) || schema.Not != null || schema.IsEnumeration ||
             schema.RequiredProperties.Count != 0 || schema.PatternProperties.Count != 0 ||
             schema.AdditionalPropertiesSchema != null || !schema.AllowAdditionalProperties || schema.Format != null ||
             schema.MinProperties != 0 || schema.MaxProperties != 0 || schema.MinItems != 0 || schema.MaxItems != 0 ||
             schema.MinLength != null || schema.MaxLength != null || schema.Pattern != null || schema.MultipleOf != null ||
             schema.Minimum != null || schema.Maximum != null || schema.ExclusiveMinimum != null || schema.ExclusiveMaximum != null;
 
-        internal static InvalidOperationException Unsupported(string? hint, string reason) => new(
-            $"Unsupported C# oneOf '{(string.IsNullOrWhiteSpace(hint) ? "<inline>" : hint)}': {reason}. " +
+        internal static InvalidOperationException Unsupported(string? hint, string reason, string keyword = "oneOf") => new(
+            $"Unsupported C# {keyword} '{(string.IsNullOrWhiteSpace(hint) ? "<inline>" : hint)}': {reason}. " +
             "Use distinct object variants with explicit discriminator mappings, or select Legacy oneOf resolution.");
     }
 }
