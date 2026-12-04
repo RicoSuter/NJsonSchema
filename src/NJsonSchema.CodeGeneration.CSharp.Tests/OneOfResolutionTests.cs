@@ -418,13 +418,93 @@ namespace NJsonSchema.CodeGeneration.Tests.CSharp
         [Theory]
         [InlineData("Animal")]
         [InlineData("Dog")]
-        public async Task A_shared_converter_cannot_silently_change_an_ordinary_use(string dto)
+        public async Task A_shared_converter_is_replaced_with_a_wrapper_at_the_union_site(string dto)
         {
             var json = Newtonsoft.Json.Linq.JObject.Parse(CreateAnimalUnion("Dog", "Cat"));
             json["properties"]["Ordinary"] = new Newtonsoft.Json.Linq.JObject { ["$ref"] = "#/definitions/" + dto };
 
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => GenerateAsync(json.ToString()));
-            Assert.Contains("would also change ordinary use", error.GetBaseException().Message);
+            var code = await GenerateAsync(json.ToString());
+            AssertPropertyType(code, dto, "Ordinary");
+            AssertPropertyType(code, "Pet", "Pet");
+            Assert.Contains("sealed partial class Pet", code);
+            Assert.DoesNotContain("typeof(JsonOneOfInheritanceConverter)", code);
+        }
+
+        [Theory]
+        [InlineData("allOf")]
+        [InlineData("anyOf")]
+        public async Task A_constrained_singleton_array_item_alias_cannot_lose_its_constraints(string keyword)
+        {
+            var schema = Newtonsoft.Json.Linq.JObject.Parse(CreateAnimalUnion("Dog", "Cat"));
+            schema["definitions"]["Choice"] = schema["properties"]["Pet"].DeepClone();
+            schema["properties"]["Pet"] = new Newtonsoft.Json.Linq.JObject
+            {
+                ["type"] = "array",
+                ["items"] = new Newtonsoft.Json.Linq.JObject
+                {
+                    [keyword] = new Newtonsoft.Json.Linq.JArray(new Newtonsoft.Json.Linq.JObject { ["$ref"] = "#/definitions/Choice" }),
+                    ["maxProperties"] = 1,
+                },
+            };
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => GenerateAsync(schema.ToString()));
+            Assert.Contains("constraints next to a composition reference", error.GetBaseException().Message);
+        }
+
+        [Fact]
+        public async Task A_oneOf_with_two_nullable_mapped_branches_does_not_admit_null()
+        {
+            var schema = Newtonsoft.Json.Linq.JObject.Parse(CreateAnimalUnion("Dog", "Cat"));
+            schema["definitions"]["Dog"]["nullable"] = true;
+            schema["definitions"]["Cat"]["nullable"] = true;
+            var code = await GenerateAsync(schema.ToString(), nullableReferenceTypes: true);
+            AssertPropertyType(code, "Animal", "Pet");
+            Assert.DoesNotContain("public Animal? Pet", code);
+        }
+
+        [Fact]
+        public async Task Nested_oneOf_counts_null_matches_at_the_outer_level()
+        {
+            var code = await GenerateAsync("""
+                { "type": "object", "properties": {
+                  "Value": { "oneOf": [ { "type": "null" }, { "oneOf": [ { "type": "null" }, { "type": "string" } ] } ] }
+                } }
+                """, nullableReferenceTypes: true);
+            AssertPropertyType(code, "string", "Value");
+            Assert.DoesNotContain("public string? Value", code);
+        }
+
+        [Fact]
+        public async Task Constraints_on_a_nested_alias_are_not_discarded()
+        {
+            const string json = """
+                { "type": "array", "items": { "allOf": [{ "allOf": [{ "$ref": "#/definitions/Choice" }] }], "maxProperties": 1 },
+                  "definitions": { "Choice": { "type": "object", "properties": { "id": { "type": "string" } } } } }
+                """;
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => GenerateAsync(json));
+            Assert.Contains("constraints next to a composition reference", error.GetBaseException().Message);
+        }
+
+        [Fact]
+        public async Task Parameterless_generation_reclassifies_pre_registered_named_union_when_the_base_is_also_used()
+        {
+            var json = Newtonsoft.Json.Linq.JObject.Parse(CreateAnimalUnion("Dog", "Cat"));
+            json["definitions"]["Alias"] = Newtonsoft.Json.Linq.JObject.Parse("""
+                { "oneOf": [{ "$ref": "#/definitions/Choice" }] }
+                """);
+            json["definitions"]["Choice"] = json["properties"]["Pet"].DeepClone();
+            json["definitions"]["Container"] = Newtonsoft.Json.Linq.JObject.Parse("""
+                { "type": "object", "properties": { "Ordinary": { "$ref": "#/definitions/Animal" },
+                  "Union": { "$ref": "#/definitions/Alias" } } }
+                """);
+            var root = await JsonSchema.FromJsonAsync(json.ToString());
+            var settings = new CSharpGeneratorSettings { OneOfResolutionMode = CSharpOneOfResolutionMode.Polymorphic };
+            var resolver = new CSharpTypeResolver(settings);
+            resolver.RegisterSchemaDefinitions(root.Definitions);
+            var generated = string.Join("\n", new CSharpGenerator(root, settings, resolver).GenerateTypes().Select(artifact => artifact.Code));
+            AssertPropertyType(generated, "Animal", "Ordinary");
+            AssertPropertyType(generated, "Choice", "Union");
+            Assert.Contains("sealed partial class Choice", generated);
         }
 
         private static string CreateAnimalUnion(string first, string second) => $$"""

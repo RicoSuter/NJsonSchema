@@ -21,7 +21,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
 
         private readonly List<CSharpOneOfClassifier.Selection> _inlineUnions = [];
         private readonly List<CSharpOneOfClassifier.Selection> _namedUnions = [];
-        private readonly HashSet<JsonSchema> _namedUnionSchemas = [];
+        private readonly Dictionary<JsonSchema, string> _namedUnionSchemas = [];
         private readonly HashSet<JsonSchema> _ordinaryTypeUsages = [];
 
         /// <summary>Initializes a new instance of the <see cref="CSharpTypeResolver"/> class.</summary>
@@ -256,10 +256,42 @@ namespace NJsonSchema.CodeGeneration.CSharp
                     pending.Push((branch, false));
                 }
             }
+            // A caller can supply a resolver that already registered component schemas. Reclassify
+            // unions that formerly used the base now that ordinary usage sites are known.
+            if (Settings.JsonLibrary == CSharpJsonLibrary.NewtonsoftJson)
+            {
+                var overlappingBases = new HashSet<JsonSchema>(_strictOneOfMappings.Keys.Where(parent =>
+                    _ordinaryTypeUsages.Any(usage => SharesHierarchy(usage, parent, null))));
+                foreach (var parent in overlappingBases)
+                {
+                    _strictOneOfMappings.Remove(parent);
+                }
+                var affected = _oneOfSelections.Where(entry => !entry.Value.IsWrapper &&
+                    overlappingBases.Contains(entry.Value.Schema)).Select(static entry => entry.Key).ToArray();
+                foreach (var schema in affected)
+                {
+                    _oneOfSelections.Remove(schema);
+                }
+                foreach (var schema in affected)
+                {
+                    if (_namedUnionSchemas.TryGetValue(schema, out var typeName))
+                    {
+                        var selection = SelectUnion(schema, typeName)!;
+                        var name = _namedUnionSchemas.TryGetValue(selection.Schema, out var ownerName) ? ownerName : typeName;
+                        GetOrGenerateTypeName(selection.Schema, name);
+                    }
+                }
+            }
         }
 
         /// <inheritdoc />
-        public override void RegisterSchemaDefinitions(IDictionary<string, JsonSchema> definitions)
+        public override void RegisterSchemaDefinitions(IDictionary<string, JsonSchema> definitions) =>
+            RegisterSchemaDefinitions(definitions, null);
+
+        /// <summary>Registers definitions and discovers ordinary usages before choosing C# union representations.</summary>
+        /// <param name="definitions">The named schemas in the document.</param>
+        /// <param name="roots">The schemas used directly by the consuming application, such as operation bodies.</param>
+        public void RegisterSchemaDefinitions(IDictionary<string, JsonSchema> definitions, IEnumerable<JsonSchema>? roots)
         {
             if (Settings.OneOfResolutionMode != CSharpOneOfResolutionMode.Polymorphic || definitions == null)
             {
@@ -281,7 +313,19 @@ namespace NJsonSchema.CodeGeneration.CSharp
 
             foreach (var component in components.Where(static component => CSharpOneOfClassifier.IsUnion(component.Target) && component.Target == component.Original))
             {
-                _namedUnionSchemas.Add(component.Target);
+#if NET8_0_OR_GREATER
+                _namedUnionSchemas.TryAdd(component.Target, component.Key);
+#else
+                if (!_namedUnionSchemas.ContainsKey(component.Target))
+                {
+                    _namedUnionSchemas.Add(component.Target, component.Key);
+                }
+#endif
+            }
+
+            if (roots != null)
+            {
+                RegisterSchemaUsages(roots, definitions.Values.Concat(Types.Keys));
             }
 
             var selections = components.Where(static component => CSharpOneOfClassifier.IsUnion(component.Target))
@@ -317,7 +361,8 @@ namespace NJsonSchema.CodeGeneration.CSharp
             return selection == null && schema.ActualTypeSchema.IsBinary;
         }
 
-        internal bool IsNullable(JsonSchema schema, string? hint = null)
+        /// <summary>Determines nullability using the same schema projection as C# type resolution.</summary>
+        public bool IsNullable(JsonSchema schema, string? hint = null)
         {
             var selection = SelectUnion(schema, hint);
             if (selection == null)
@@ -428,7 +473,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
                         return enclosing;
                     }
 
-                    if (!_namedUnionSchemas.Contains(selection.Schema))
+                    if (!_namedUnionSchemas.ContainsKey(selection.Schema))
                     {
                         bool Matches(CSharpOneOfClassifier.Selection candidate) => candidate.Discriminator == selection.Discriminator &&
                             candidate.IsInheritedWrapper == selection.IsInheritedWrapper &&

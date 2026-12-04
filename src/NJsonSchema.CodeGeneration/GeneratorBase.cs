@@ -51,7 +51,7 @@ namespace NJsonSchema.CodeGeneration
         /// <param name="schema">The schema</param>
         /// <param name="typeNameHint">The type name hint.</param>
         /// <returns>The code.</returns>
-        public IEnumerable<CodeArtifact> GenerateTypes(JsonSchema schema, string? typeNameHint)
+        public virtual IEnumerable<CodeArtifact> GenerateTypes(JsonSchema schema, string? typeNameHint)
         {
             _resolver.Resolve(schema, false, typeNameHint); // register root type
             return GenerateTypes();

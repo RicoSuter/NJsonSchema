@@ -46,8 +46,19 @@ namespace NJsonSchema.CodeGeneration.CSharp
         public CSharpGeneratorSettings Settings { get; }
 
         /// <inheritdoc />
+        public override IEnumerable<CodeArtifact> GenerateTypes(JsonSchema schema, string? typeNameHint)
+        {
+            _resolver.RegisterSchemaUsages([schema], schema.Definitions.Values);
+            return base.GenerateTypes(schema, typeNameHint);
+        }
+
+        /// <inheritdoc />
         public override IEnumerable<CodeArtifact> GenerateTypes()
         {
+            if (RootObject is JsonSchema)
+            {
+                _resolver.RegisterSchemaUsages([], _resolver.Types.Keys);
+            }
             var priorStrictMappings = _resolver.StrictOneOfMappingCount;
             var baseArtifacts = base.GenerateTypes();
             if (_resolver.StrictOneOfMappingCount != priorStrictMappings)

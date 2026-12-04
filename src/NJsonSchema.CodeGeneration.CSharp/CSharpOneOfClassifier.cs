@@ -54,23 +54,46 @@ namespace NJsonSchema.CodeGeneration.CSharp
                     throw Unsupported(hint, "a schema reference is unresolved");
                 }
 
-                if (schema.Type == JsonObjectType.None && schema.Properties.Count == 0 && schema.PatternProperties.Count == 0 &&
-                    schema.AdditionalPropertiesSchema == null && schema.MultipleOf == null && !schema.IsEnumeration && schema.OneOf.Count == 0)
+                var alias = GetCompositionAlias(schema);
+                if (alias != null && HasReferenceAtEnd(alias, hint))
                 {
-                    if (schema.AllOf.Count == 1 && schema.AnyOf.Count == 0 && schema.AllOf.First().Reference != null)
+                    if (HasSiblingConstraints(schema, allowAnyOf: true, allowAllOf: true))
                     {
-                        schema = schema.AllOf.First();
-                        continue;
+                        throw Unsupported(hint, "constraints next to a composition reference cannot be represented by the generated type");
                     }
 
-                    if (schema.AnyOf.Count == 1 && schema.AllOf.Count == 0 && schema.AnyOf.First().Reference != null)
-                    {
-                        schema = schema.AnyOf.First();
-                        continue;
-                    }
+                    schema = alias;
+                    continue;
                 }
 
                 return schema;
+            }
+        }
+
+        private static JsonSchema? GetCompositionAlias(JsonSchema schema) =>
+            schema.Type == JsonObjectType.None && schema.Properties.Count == 0 && schema.OneOf.Count == 0 &&
+            schema.AllOf.Count + schema.AnyOf.Count == 1
+                ? schema.AllOf.Concat(schema.AnyOf).First()
+                : null;
+
+        private static bool HasReferenceAtEnd(JsonSchema schema, string? hint)
+        {
+            var visited = new HashSet<JsonSchema>();
+            while (true)
+            {
+                if (schema.Reference != null)
+                {
+                    return true;
+                }
+                if (GetCompositionAlias(schema) is not { } inner)
+                {
+                    return false;
+                }
+                if (!visited.Add(schema) || visited.Count >= MaxDepth)
+                {
+                    throw Unsupported(hint, "a composition reference is cyclic or exceeds the supported depth");
+                }
+                schema = inner;
             }
         }
 
@@ -79,7 +102,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
         internal static Selection Classify(JsonSchema schema, string? hint)
         {
             var visited = new HashSet<JsonSchema>();
-            var allowsNull = false;
+            var allowsNull = MatchesNull(schema, hint, [], [], 0);
             while (schema.OneOf.Count != 0)
             {
                 if (!visited.Add(schema) || visited.Count >= MaxDepth)
@@ -95,7 +118,6 @@ namespace NJsonSchema.CodeGeneration.CSharp
                 var branches = schema.OneOf.Select(value => Dereference(value, hint)).ToArray();
                 var members = branches.Where(static value => !IsNullOnly(value)).ToArray();
                 var explicitNull = branches.Length - members.Length;
-                allowsNull |= AllowsNull(schema) || explicitNull != 0 || members.Any(AllowsNull);
                 if (members.Length == 0 || explicitNull > 1 || members.Distinct().Count() != members.Length)
                 {
                     throw Unsupported(hint, "oneOf must contain distinct alternatives and at least one non-null alternative");
@@ -126,6 +148,33 @@ namespace NJsonSchema.CodeGeneration.CSharp
             }
 
             return schema.AnyOf.Count > 1 ? ClassifyAnyOf(schema, allowsNull, hint) : new Selection(schema, allowsNull);
+        }
+
+        private static bool MatchesNull(JsonSchema schema, string? hint, Dictionary<JsonSchema, bool> cache,
+            HashSet<JsonSchema> active, int depth)
+        {
+            if (AllowsNull(schema))
+            {
+                return true;
+            }
+
+            schema = Dereference(schema, hint);
+            if (cache.TryGetValue(schema, out var result))
+            {
+                return result;
+            }
+            if (depth >= MaxDepth || !active.Add(schema))
+            {
+                throw Unsupported(hint, "a union branch is cyclic or exceeds the supported depth");
+            }
+
+            bool BranchMatches(JsonSchema branch) => MatchesNull(branch, hint, cache, active, depth + 1);
+            result = AllowsNull(schema) || (schema.OneOf.Count != 0
+                ? schema.OneOf.Where(BranchMatches).Take(2).Count() == 1
+                : schema.AnyOf.Any(BranchMatches));
+            active.Remove(schema);
+            cache.Add(schema, result);
+            return result;
         }
 
         private static Selection ClassifyAnyOf(JsonSchema schema, bool allowsNull, string? hint)
@@ -159,7 +208,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
                 inheritedWrapper |= ancestry.Any(part => GetOwnDiscriminator(part) != null);
             }
 
-            return new Selection(schema, allowsNull || AllowsNull(schema) || members.Any(AllowsNull),
+            return new Selection(schema, allowsNull,
                 discriminator.PropertyName, mapping, wrapper: true, inheritedWrapper: inheritedWrapper);
         }
 
@@ -358,9 +407,9 @@ namespace NJsonSchema.CodeGeneration.CSharp
             schema.Enumeration.Contains(null) || schema.ExtensionData?.TryGetValue("nullable", out var value) == true &&
             bool.TryParse(value?.ToString(), out var nullable) && nullable;
 
-        private static bool HasSiblingConstraints(JsonSchema schema, bool allowAnyOf = false) =>
+        private static bool HasSiblingConstraints(JsonSchema schema, bool allowAnyOf = false, bool allowAllOf = false) =>
             (schema.Type & ~JsonObjectType.Null) is not (JsonObjectType.None or JsonObjectType.Object) ||
-            schema.AllOf.Count != 0 || (!allowAnyOf && schema.AnyOf.Count != 0) || schema.Not != null || schema.IsEnumeration ||
+            (!allowAllOf && schema.AllOf.Count != 0) || (!allowAnyOf && schema.AnyOf.Count != 0) || schema.Not != null || schema.IsEnumeration ||
             schema.RequiredProperties.Count != 0 || schema.PatternProperties.Count != 0 ||
             schema.AdditionalPropertiesSchema != null || !schema.AllowAdditionalProperties || schema.Format != null ||
             schema.MinProperties != 0 || schema.MaxProperties != 0 || schema.MinItems != 0 || schema.MaxItems != 0 ||
