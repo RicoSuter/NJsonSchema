@@ -17,6 +17,10 @@ namespace NJsonSchema.CodeGeneration
         internal readonly Dictionary<JsonSchema, string> _generatedTypeNames = [];
         private readonly HashSet<string> _reservedTypeNames = [];
 
+        /// <summary>Reserves a type name used by generated support code.</summary>
+        /// <param name="typeName">The generated support type name.</param>
+        protected void ReserveTypeName(string typeName) => _reservedTypeNames.Add(typeName);
+
         /// <summary>Initializes a new instance of the <see cref="TypeResolverBase" /> class.</summary>
         /// <param name="settings">The settings.</param>
         protected TypeResolverBase(CodeGeneratorSettingsBase settings)
@@ -65,7 +69,7 @@ namespace NJsonSchema.CodeGeneration
 
         /// <summary>Adds all schemas to the resolver.</summary>
         /// <param name="definitions">The schema definitions.</param>
-        public void RegisterSchemaDefinitions(IDictionary<string, JsonSchema> definitions)
+        public virtual void RegisterSchemaDefinitions(IDictionary<string, JsonSchema> definitions)
         {
             if (definitions != null)
             {

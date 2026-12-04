@@ -63,6 +63,9 @@ namespace NJsonSchema.CodeGeneration.CSharp
             SortConstructorParameters = true;
         }
 
+        /// <summary>Gets or sets how the C# generator resolves oneOf schemas (default: Legacy).</summary>
+        public CSharpOneOfResolutionMode OneOfResolutionMode { get; set; }
+
         /// <summary>Gets or sets the .NET namespace of the generated types (default: MyNamespace).</summary>
         public string Namespace { get; set; }
 

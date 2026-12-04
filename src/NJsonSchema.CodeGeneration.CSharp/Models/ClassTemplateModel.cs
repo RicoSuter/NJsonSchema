@@ -1,4 +1,4 @@
-//-----------------------------------------------------------------------
+﻿//-----------------------------------------------------------------------
 // <copyright file="ClassTemplateModel.cs" company="NJsonSchema">
 //     Copyright (c) Rico Suter. All rights reserved.
 // </copyright>
@@ -132,6 +132,45 @@ namespace NJsonSchema.CodeGeneration.CSharp.Models
 
         /// <summary>Gets a value indicating whether the class has discriminator property.</summary>
         public bool HasDiscriminator => !string.IsNullOrEmpty(_schema.ActualDiscriminator);
+
+        /// <summary>Gets the explicit discriminator allowlist for a strict common-base union.</summary>
+        public IReadOnlyList<KeyValuePair<string, string>>? StrictOneOfTypes
+        {
+            get
+            {
+                if (!_resolver.TryGetStrictOneOfMapping(_schema.ActualSchema, out var mapping))
+                {
+                    return null;
+                }
+
+                if (UseSystemTextJson)
+                {
+                    if (UseSystemTextJsonPolymorphicSerialization)
+                    {
+                        throw new NotSupportedException($"Strict oneOf inheritance for '{ClassName}' does not support the native System.Text.Json polymorphic serialization style. Use the NJsonSchema style.");
+                    }
+
+                    if (mapping.Values.Any(target => target.ActualSchema == _schema.ActualSchema))
+                    {
+                        throw new NotSupportedException($"Strict System.Text.Json oneOf inheritance for '{ClassName}' requires proper derived variants; mapping the common base to itself is not supported.");
+                    }
+                }
+
+                return mapping.OrderBy(entry => entry.Key, StringComparer.Ordinal)
+                    .Select(entry => new KeyValuePair<string, string>(entry.Key,
+                        _resolver.GetOrGenerateTypeName(entry.Value.ActualSchema, null)))
+                    .ToArray();
+            }
+        }
+
+        /// <summary>Gets the discriminator name selected for the strict common base.</summary>
+        public string? StrictOneOfDiscriminator => _resolver.GetStrictOneOfDiscriminator(_schema);
+
+        /// <summary>Gets whether to escape inheritance attributes on a possible ancestor of a strict common base.</summary>
+        public bool EscapeJsonInheritanceLiterals => _settings.OneOfResolutionMode == CSharpOneOfResolutionMode.Polymorphic &&
+            (!UseSystemTextJson || _resolver.StrictOneOfMappingCount != 0 && _resolver.Types.Keys.Any(type =>
+                _resolver.TryGetStrictOneOfMapping(type, out _) &&
+                CSharpOneOfClassifier.IsOrInherits(type, _schema.ActualSchema, null)));
 
         /// <summary>Gets the discriminator property name.</summary>
         public string? Discriminator => _schema.ActualDiscriminator;

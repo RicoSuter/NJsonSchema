@@ -50,7 +50,12 @@ namespace NJsonSchema.CodeGeneration.CSharp.Models
         public string Name => _property.Name;
 
         /// <summary>Gets the type of the property.</summary>
-        public override string Type => _resolver.Resolve(_property, _property.IsNullable(_settings.SchemaType), GetTypeNameHint());
+        public override string Type => _resolver.Resolve(_property, IsSchemaNullable, GetTypeNameHint());
+
+        /// <inheritdoc />
+        protected override bool IsSchemaNullable => _resolver.IsNullable(_property, GetTypeNameHint());
+
+        private JsonSchema PropertyTypeSchema => _resolver.GetPropertyTypeSchema(_property, GetTypeNameHint());
 
         /// <summary>Gets a value indicating whether the property has a description.</summary>
         public bool HasDescription => !string.IsNullOrEmpty(_property.Description);
@@ -73,13 +78,13 @@ namespace NJsonSchema.CodeGeneration.CSharp.Models
 
         /// <summary>Gets or sets a value indicating whether empty strings are allowed.</summary>
         public bool AllowEmptyStrings =>
-            _property.ActualTypeSchema.Type.IsString() &&
+            PropertyTypeSchema.Type.IsString() &&
             (_property.MinLength == null || _property.MinLength == 0);
 
         /// <summary>Gets a value indicating whether this is an array property which cannot be null.</summary>
         public bool HasSetter =>
-            _property.IsNullable(_settings.SchemaType) || (!_property.ActualTypeSchema.IsArray || !_settings.GenerateImmutableArrayProperties) &&
-                (!_property.ActualTypeSchema.IsDictionary || !_settings.GenerateImmutableDictionaryProperties);
+            IsSchemaNullable || (!PropertyTypeSchema.IsArray || !_settings.GenerateImmutableArrayProperties) &&
+                (!PropertyTypeSchema.IsDictionary || !_settings.GenerateImmutableDictionaryProperties);
 
         /// <summary>Gets the json property required.</summary>
         public string JsonPropertyRequiredCode
@@ -116,15 +121,15 @@ namespace NJsonSchema.CodeGeneration.CSharp.Models
         {
             get
             {
-                if (!_settings.GenerateDataAnnotations || !_property.IsRequired || _property.IsNullable(_settings.SchemaType))
+                if (!_settings.GenerateDataAnnotations || !_property.IsRequired || IsSchemaNullable)
                 {
                     return false;
                 }
 
-                return _property.ActualTypeSchema.IsAnyType ||
-                       _property.ActualTypeSchema.Type.IsObject() ||
-                       _property.ActualTypeSchema.Type.IsString() ||
-                       _property.ActualTypeSchema.Type.IsArray();
+                return PropertyTypeSchema.IsAnyType ||
+                       PropertyTypeSchema.Type.IsObject() ||
+                       PropertyTypeSchema.Type.IsString() ||
+                       PropertyTypeSchema.Type.IsArray();
             }
         }
 
@@ -138,7 +143,7 @@ namespace NJsonSchema.CodeGeneration.CSharp.Models
                     return false;
                 }
 
-                if (!_property.ActualTypeSchema.Type.IsNumber() && !_property.ActualTypeSchema.Type.IsInteger())
+                if (!PropertyTypeSchema.Type.IsNumber() && !PropertyTypeSchema.Type.IsInteger())
                 {
                     return false;
                 }
@@ -270,7 +275,7 @@ namespace NJsonSchema.CodeGeneration.CSharp.Models
                     return false; // handled by RequiredAttribute
                 }
 
-                return _property.ActualTypeSchema.Type.IsString() &&
+                return PropertyTypeSchema.Type.IsString() &&
                        (_property.ActualSchema.MinLength.HasValue || _property.ActualSchema.MaxLength.HasValue);
             }
         }
@@ -291,7 +296,7 @@ namespace NJsonSchema.CodeGeneration.CSharp.Models
                     return false;
                 }
 
-                return _property.ActualTypeSchema.Type.IsArray() && _property.ActualSchema.MinItems > 0;
+                return PropertyTypeSchema.Type.IsArray() && _property.ActualSchema.MinItems > 0;
             }
         }
 
@@ -308,7 +313,7 @@ namespace NJsonSchema.CodeGeneration.CSharp.Models
                     return false;
                 }
 
-                return _property.ActualTypeSchema.Type.IsArray() && _property.ActualSchema.MaxItems > 0;
+                return PropertyTypeSchema.Type.IsArray() && _property.ActualSchema.MaxItems > 0;
             }
         }
 
@@ -325,7 +330,7 @@ namespace NJsonSchema.CodeGeneration.CSharp.Models
                     return false;
                 }
 
-                return _property.ActualTypeSchema.Type.IsString() &&
+                return PropertyTypeSchema.Type.IsString() &&
                        !string.IsNullOrEmpty(_property.ActualSchema.Pattern);
             }
         }
@@ -334,7 +339,7 @@ namespace NJsonSchema.CodeGeneration.CSharp.Models
         public string? RegularExpressionValue => _property.ActualSchema.Pattern?.Replace("\"", "\"\"");
 
         /// <summary>Gets a value indicating whether the property type is string enum.</summary>
-        public bool IsStringEnum => _property.ActualTypeSchema.IsEnumeration && _property.ActualTypeSchema.Type.IsString();
+        public bool IsStringEnum => PropertyTypeSchema.IsEnumeration && PropertyTypeSchema.Type.IsString();
 
         /// <summary>Gets a value indicating whether the property should be formatted like a date.</summary>
         public bool IsDate => _property.ActualSchema.Format == JsonFormatStrings.Date;

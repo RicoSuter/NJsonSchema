@@ -46,13 +46,16 @@ namespace NJsonSchema.CodeGeneration.Models
 
         /// <summary>Gets the default value as string.</summary>
         public string? DefaultValue => ValueGenerator.GetDefaultValue(_property,
-            _property.IsNullable(_settings.SchemaType), Type, _property.Name, _settings.GenerateDefaultValues, _typeResolver);
+            IsSchemaNullable, Type, _property.Name, _settings.GenerateDefaultValues, _typeResolver);
 
         /// <summary>Gets the name of the property.</summary>
         public string PropertyName { get; set; }
 
         /// <summary>Gets a value indicating whether the property is nullable.</summary>
-        public virtual bool IsNullable => _property.IsNullable(_settings.SchemaType);
+        public virtual bool IsNullable => IsSchemaNullable;
+
+        /// <summary>Gets schema nullability before optional-property conventions.</summary>
+        protected virtual bool IsSchemaNullable => _property.IsNullable(_settings.SchemaType);
 
         /// <summary>Gets a value indicating whether the property is required.</summary>
         public bool IsRequired => _property.IsRequired;

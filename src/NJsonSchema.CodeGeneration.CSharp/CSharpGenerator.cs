@@ -46,9 +46,28 @@ namespace NJsonSchema.CodeGeneration.CSharp
         public CSharpGeneratorSettings Settings { get; }
 
         /// <inheritdoc />
+        public override IEnumerable<CodeArtifact> GenerateTypes(JsonSchema schema, string? typeNameHint)
+        {
+            _resolver.RegisterSchemaUsages([schema], schema.Definitions.Values);
+            return base.GenerateTypes(schema, typeNameHint);
+        }
+
+        /// <inheritdoc />
         public override IEnumerable<CodeArtifact> GenerateTypes()
         {
+            if (RootObject is JsonSchema)
+            {
+                _resolver.RegisterSchemaUsages([], _resolver.Types.Keys);
+            }
+            var priorStrictMappings = _resolver.StrictOneOfMappingCount;
             var baseArtifacts = base.GenerateTypes();
+            if (_resolver.StrictOneOfMappingCount != priorStrictMappings)
+            {
+                // Model construction discovers property/item unions while it registers their types.
+                // Re-emit with all strict mappings available, including bases rendered before a later property.
+                baseArtifacts = base.GenerateTypes();
+            }
+            _resolver.ValidateStrictOneOfHierarchies();
             var artifacts = new List<CodeArtifact>();
 
             if (baseArtifacts.Any(r => r.Code.Contains("JsonInheritanceConverter")))
@@ -61,9 +80,26 @@ namespace NJsonSchema.CodeGeneration.CSharp
 
                 if (Settings.ExcludedTypeNames?.Contains("JsonInheritanceConverter") != true)
                 {
-                    var template = Settings.TemplateFactory.CreateTemplate("CSharp", "JsonInheritanceConverter", new JsonInheritanceConverterTemplateModel(Settings));
+                    var model = new JsonInheritanceConverterTemplateModel(Settings)
+                    {
+                        IncludeOneOfWrapperSupport = _resolver.HasInheritedUnionWrappers
+                    };
+                    var template = Settings.TemplateFactory.CreateTemplate("CSharp", "JsonInheritanceConverter", model);
                     artifacts.Add(new CodeArtifact("JsonInheritanceConverter", CodeArtifactType.Class, CodeArtifactLanguage.CSharp, CodeArtifactCategory.Utility, template));
                 }
+            }
+
+            const string strictConverter = CSharpTypeResolver.StrictInheritanceConverterName;
+            const string oneOfBuffer = CSharpTypeResolver.OneOfBufferName;
+            if (baseArtifacts.Any(r => r.Code.Contains("typeof(" + strictConverter + ")") || r.Code.Contains(oneOfBuffer + ".")))
+            {
+                AddOneOfUtility(strictConverter, oneOfBuffer);
+            }
+
+            const string strictSystemTextJsonConverter = CSharpTypeResolver.StrictSystemTextJsonConverterName;
+            if (baseArtifacts.Any(r => r.Code.Contains("typeof(" + strictSystemTextJsonConverter + "<")))
+            {
+                AddOneOfUtility(strictSystemTextJsonConverter, strictSystemTextJsonConverter + "Attribute");
             }
 
             if (baseArtifacts.Any(r => r.Code.Contains("DateFormatConverter")))
@@ -76,6 +112,22 @@ namespace NJsonSchema.CodeGeneration.CSharp
             }
 
             return baseArtifacts.Concat(artifacts);
+
+            void AddOneOfUtility(string name, string companionName)
+            {
+                if (Settings.ExcludedTypeNames?.Contains(name) == true)
+                {
+                    return;
+                }
+
+                if (_resolver.Types.Values.Any(typeName => typeName == name || typeName == companionName))
+                {
+                    throw CSharpOneOfClassifier.Unsupported(name, "a custom type name conflicts with oneOf serialization support");
+                }
+
+                var template = Settings.TemplateFactory.CreateTemplate("CSharp", name, new JsonInheritanceConverterTemplateModel(Settings));
+                artifacts.Add(new CodeArtifact(name, CodeArtifactType.Class, CodeArtifactLanguage.CSharp, CodeArtifactCategory.Utility, template));
+            }
         }
 
         /// <inheritdoc />
@@ -99,6 +151,17 @@ namespace NJsonSchema.CodeGeneration.CSharp
         protected override CodeArtifact GenerateType(JsonSchema schema, string typeNameHint)
         {
             var typeName = _resolver.GetOrGenerateTypeName(schema, typeNameHint);
+
+            if (_resolver.GetUnionWrapper(schema) is { } union)
+            {
+                var mapping = union.Mapping!.ToDictionary(static pair => pair.Key,
+                    pair => _resolver.GetOrGenerateTypeName(pair.Value, pair.Value.Title), StringComparer.Ordinal);
+                return union.IsInheritedWrapper
+                    ? CSharpOneOfUnionGenerator.GenerateInherited(typeName, Settings.TypeAccessModifier,
+                        union.Discriminator!, mapping, Settings.GenerateNullableReferenceTypes)
+                    : CSharpOneOfUnionGenerator.Generate(typeName, Settings.TypeAccessModifier,
+                        union.Discriminator!, mapping, Settings.GenerateNullableReferenceTypes);
+            }
 
             if (schema.IsEnumeration)
             {

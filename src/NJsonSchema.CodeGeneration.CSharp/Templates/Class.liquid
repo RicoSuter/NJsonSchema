@@ -3,22 +3,31 @@
 /// {{ Description | csharpdocs }}
 /// </summary>
 {%- endif -%}
-{%- if HasDiscriminator -%}
+{%- assign strictOneOfTypes = StrictOneOfTypes -%}
+{%- if strictOneOfTypes -%}
+{%- if UseSystemTextJson -%}
+[JsonOneOfSystemTextJsonConverterAttribute(typeof(JsonOneOfSystemTextJsonConverter<{{ ClassName }}>), {{ StrictOneOfDiscriminator | literal }},
+{%- else -%}
+[Newtonsoft.Json.JsonConverter(typeof(JsonOneOfInheritanceConverter), {{ StrictOneOfDiscriminator | literal }},
+{%- endif %}
+    new string[] { {% for member in strictOneOfTypes %}{{ member.Key | literal }}{% unless forloop.last %}, {% endunless %}{% endfor %} },
+    new System.Type[] { {% for member in strictOneOfTypes %}typeof({{ member.Value }}){% unless forloop.last %}, {% endunless %}{% endfor %} })]
+{%- elsif HasDiscriminator -%}
 {%- if UseSystemTextJson -%}
 {%- if UseSystemTextJsonPolymorphicSerialization -%}
 [System.Text.Json.Serialization.JsonPolymorphic(TypeDiscriminatorPropertyName = "{{ Discriminator }}")]
 {%- else -%}
-[JsonInheritanceConverter(typeof({{ ClassName }}), "{{ Discriminator }}")]
+[JsonInheritanceConverter(typeof({{ ClassName }}), {% if EscapeJsonInheritanceLiterals %}{{ Discriminator | literal }}{% else %}"{{ Discriminator }}"{% endif %})]
 {%- endif -%}
 {%- else -%}
-[Newtonsoft.Json.JsonConverter(typeof(JsonInheritanceConverter), "{{ Discriminator }}")]
+[Newtonsoft.Json.JsonConverter(typeof(JsonInheritanceConverter), {% if EscapeJsonInheritanceLiterals %}{{ Discriminator | literal }}{% else %}"{{ Discriminator }}"{% endif %})]
 {%- endif -%}
 {%- for derivedClass in DerivedClasses -%}
 {%- if derivedClass.IsAbstract != true -%}
 {%- if UseSystemTextJson and UseSystemTextJsonPolymorphicSerialization -%}
 [System.Text.Json.Serialization.JsonDerivedType(typeof({{ derivedClass.ClassName }}), typeDiscriminator: "{{ derivedClass.Discriminator }}")]
 {%- else -%}
-[JsonInheritanceAttribute("{{ derivedClass.Discriminator }}", typeof({{ derivedClass.ClassName }}))]
+[JsonInheritanceAttribute({% if EscapeJsonInheritanceLiterals %}{{ derivedClass.Discriminator | literal }}{% else %}"{{ derivedClass.Discriminator }}"{% endif %}, typeof({{ derivedClass.ClassName }}))]
 {%- endif -%}
 {%- endif -%}
 {%- endfor -%}

@@ -1,0 +1,455 @@
+[System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "{{ ToolchainVersion }}")]
+internal sealed class JsonOneOfInheritanceConverter : Newtonsoft.Json.JsonConverter
+{
+    private readonly string _discriminator;
+    private readonly System.Collections.Generic.Dictionary<string, System.Type> _types;
+    private readonly System.Collections.Generic.Dictionary<System.Type, string> _keys;
+
+    // Json.NET checks CanRead/CanWrite once before using the destination contract.
+    // Skip only that check on its converter, then let nested values dispatch normally.
+    [System.ThreadStatic]
+    private static JsonOneOfInheritanceConverter{% if GenerateNullableReferenceTypes %}?{% endif %} _skipRead;
+
+    [System.ThreadStatic]
+    private static JsonOneOfInheritanceConverter{% if GenerateNullableReferenceTypes %}?{% endif %} _skipWrite;
+
+    public JsonOneOfInheritanceConverter(string discriminator, string[] keys, System.Type[] types)
+    {
+        _discriminator = discriminator;
+        _types = new System.Collections.Generic.Dictionary<string, System.Type>(System.StringComparer.Ordinal);
+        _keys = new System.Collections.Generic.Dictionary<System.Type, string>();
+        for (var i = 0; i < keys.Length; i++)
+        {
+            _types.Add(keys[i], types[i]);
+            _keys.Add(types[i], keys[i]);
+        }
+    }
+
+    public override bool CanRead => ConsumeSkip(ref _skipRead);
+    public override bool CanWrite => ConsumeSkip(ref _skipWrite);
+
+    private bool ConsumeSkip(ref JsonOneOfInheritanceConverter{% if GenerateNullableReferenceTypes %}?{% endif %} skip)
+    {
+        if (!object.ReferenceEquals(this, skip))
+            return true;
+
+        skip = null;
+        return false;
+    }
+
+    public System.IDisposable SuppressRead() => new Suppression(this, reading: true);
+    public System.IDisposable SuppressWrite() => new Suppression(this, reading: false);
+
+    private sealed class Suppression : System.IDisposable
+    {
+        private readonly JsonOneOfInheritanceConverter{% if GenerateNullableReferenceTypes %}?{% endif %} _previous;
+        private readonly bool _reading;
+
+        public Suppression(JsonOneOfInheritanceConverter converter, bool reading)
+        {
+            _reading = reading;
+            if (reading)
+            {
+                _previous = _skipRead;
+                _skipRead = converter;
+            }
+            else
+            {
+                _previous = _skipWrite;
+                _skipWrite = converter;
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_reading)
+                _skipRead = _previous;
+            else
+                _skipWrite = _previous;
+        }
+    }
+
+    public override bool CanConvert(System.Type objectType)
+    {
+        return _keys.ContainsKey(objectType);
+    }
+
+    public override object{% if GenerateNullableReferenceTypes %}?{% endif %} ReadJson(Newtonsoft.Json.JsonReader reader, System.Type objectType, object{% if GenerateNullableReferenceTypes %}?{% endif %} existingValue, Newtonsoft.Json.JsonSerializer serializer)
+    {
+        if (reader.TokenType == Newtonsoft.Json.JsonToken.Null)
+            return null;
+        if (reader.TokenType != Newtonsoft.Json.JsonToken.StartObject)
+            throw new Newtonsoft.Json.JsonSerializationException("Expected an object for oneOf inheritance.");
+
+        using (JsonOneOfBuffer.EnterRead())
+            return ReadObject(reader, objectType, serializer);
+    }
+
+    private object ReadObject(Newtonsoft.Json.JsonReader reader, System.Type objectType, Newtonsoft.Json.JsonSerializer serializer)
+    {
+        var dateParseHandling = reader.DateParseHandling;
+        var floatParseHandling = reader.FloatParseHandling;
+        Newtonsoft.Json.Linq.JObject data;
+        try
+        {
+            // Keep date-like discriminator strings as strings. Numbers have already been parsed
+            // by Json.NET when they reach the buffer; callers needing full decimal precision
+            // must use FloatParseHandling.Decimal. Do not limit callers using Double to decimal range.
+            reader.DateParseHandling = Newtonsoft.Json.DateParseHandling.None;
+            data = JsonOneOfBuffer.Load(reader);
+        }
+        finally
+        {
+            reader.DateParseHandling = dateParseHandling;
+        }
+
+        var property = FindDiscriminator(data);
+        if (property == null || property.Value.Type != Newtonsoft.Json.Linq.JTokenType.String ||
+            !((string{% if GenerateNullableReferenceTypes %}?{% endif %})property.Value is string key) || !_types.TryGetValue(key, out var subtype) ||
+            !objectType.IsAssignableFrom(subtype))
+        {
+            throw new Newtonsoft.Json.JsonSerializationException("Missing or invalid oneOf discriminator '" + _discriminator + "'.");
+        }
+
+        var contract = serializer.ContractResolver.ResolveContract(subtype);
+        var objectContract = contract as Newtonsoft.Json.Serialization.JsonObjectContract;
+        if (objectContract?.Properties.GetProperty(_discriminator, System.StringComparison.Ordinal) == null)
+        {
+            property.Remove();
+        }
+
+        RejectReservedMetadata(data);
+
+        // A text reader restores normal typed/custom converter reads after discriminator inspection.
+        using (var buffer = new Newtonsoft.Json.JsonTextReader(new System.IO.StringReader(data.ToString(Newtonsoft.Json.Formatting.None))))
+        {
+            buffer.Culture = reader.Culture;
+            buffer.DateParseHandling = dateParseHandling;
+            buffer.DateTimeZoneHandling = reader.DateTimeZoneHandling;
+            buffer.DateFormatString = reader.DateFormatString;
+            buffer.FloatParseHandling = floatParseHandling;
+            buffer.MaxDepth = reader.MaxDepth;
+
+            using ((contract.Converter as JsonOneOfInheritanceConverter)?.SuppressRead())
+            {
+                var result = serializer.Deserialize(buffer, subtype);
+                if (result == null || result.GetType() != subtype)
+                    throw new Newtonsoft.Json.JsonSerializationException("The oneOf value did not deserialize to the mapped type.");
+                return result;
+            }
+        }
+    }
+
+    public override void WriteJson(Newtonsoft.Json.JsonWriter writer, object{% if GenerateNullableReferenceTypes %}?{% endif %} value, Newtonsoft.Json.JsonSerializer serializer)
+    {
+        if (value == null)
+        {
+            writer.WriteNull();
+            return;
+        }
+
+        using (JsonOneOfBuffer.EnterWrite())
+            WriteObject(writer, value, serializer);
+    }
+
+    private void WriteObject(Newtonsoft.Json.JsonWriter writer, object value, Newtonsoft.Json.JsonSerializer serializer)
+    {
+        var subtype = value.GetType();
+        if (!_keys.TryGetValue(subtype, out var key))
+            throw new Newtonsoft.Json.JsonSerializationException("The runtime type is not mapped for oneOf inheritance.");
+
+        using (var buffer = new JsonOneOfBuffer.ObjectWriter())
+        {
+            var converter = serializer.ContractResolver.ResolveContract(subtype).Converter as JsonOneOfInheritanceConverter;
+            using (converter?.SuppressWrite())
+                serializer.Serialize(buffer, value, subtype);
+
+            var data = buffer.Token as Newtonsoft.Json.Linq.JObject;
+            if (data == null)
+                throw new Newtonsoft.Json.JsonSerializationException("Expected an object for oneOf inheritance.");
+
+            JsonOneOfBuffer.CheckWrittenObject(data);
+            var property = FindDiscriminator(data);
+            if (property != null)
+            {
+                if (property.Value.Type != Newtonsoft.Json.Linq.JTokenType.String ||
+                    !string.Equals((string{% if GenerateNullableReferenceTypes %}?{% endif %})property.Value, key, System.StringComparison.Ordinal))
+                {
+                    throw new Newtonsoft.Json.JsonSerializationException("Conflicting oneOf discriminator '" + _discriminator + "'.");
+                }
+                property.Remove();
+            }
+
+            RejectReservedMetadata(data);
+            JsonOneOfBuffer.CountAddedDiscriminator(_discriminator, key);
+            data.AddFirst(new Newtonsoft.Json.Linq.JProperty(_discriminator, key));
+            data.WriteTo(writer);
+        }
+    }
+
+    private Newtonsoft.Json.Linq.JProperty{% if GenerateNullableReferenceTypes %}?{% endif %} FindDiscriminator(Newtonsoft.Json.Linq.JObject data)
+    {
+        Newtonsoft.Json.Linq.JProperty{% if GenerateNullableReferenceTypes %}?{% endif %} result = null;
+        foreach (var property in data.Properties())
+        {
+            if (string.Equals(property.Name, _discriminator, System.StringComparison.Ordinal))
+                result = property;
+            else if (string.Equals(property.Name, _discriminator, System.StringComparison.OrdinalIgnoreCase))
+                throw new Newtonsoft.Json.JsonSerializationException("Incorrectly cased oneOf discriminator '" + _discriminator + "'.");
+        }
+        return result;
+    }
+
+    private static void RejectReservedMetadata(Newtonsoft.Json.Linq.JObject data)
+    {
+        foreach (var token in data.Descendants())
+        {
+            if (token is Newtonsoft.Json.Linq.JProperty property &&
+                (property.Name == "$type" || property.Name == "$ref" || property.Name == "$id" || property.Name == "$values"))
+            {
+                throw new Newtonsoft.Json.JsonSerializationException("Unexpected Json.NET metadata on a oneOf value.");
+            }
+        }
+    }
+
+}
+
+[System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "{{ ToolchainVersion }}")]
+internal static class JsonOneOfBuffer
+{
+    private const int MaxDepth = 64;
+    private const int MaxConverterDepth = 32;
+    private const int MaxTokens = 262144;
+    private const int MaxContentUnits = 8 * 1024 * 1024; // UTF-16 code units or binary bytes, not wire bytes.
+
+    // The synchronous generated converters share work across nested replay/buffering. A new
+    // reader/writer (or another generated converter type) must not reset the active budget.
+    [System.ThreadStatic]
+    private static Budget{% if GenerateNullableReferenceTypes %}?{% endif %} _reading;
+
+    [System.ThreadStatic]
+    private static Budget{% if GenerateNullableReferenceTypes %}?{% endif %} _writing;
+
+    public static System.IDisposable EnterRead() => Enter(ref _reading, isReading: true);
+    public static System.IDisposable EnterWrite() => Enter(ref _writing, isReading: false);
+
+    private static System.IDisposable Enter(ref Budget{% if GenerateNullableReferenceTypes %}?{% endif %} current, bool isReading)
+    {
+        if (current == null)
+            current = new Budget();
+        if (current.ActiveConverters >= MaxConverterDepth)
+            throw new Newtonsoft.Json.JsonSerializationException("The oneOf converter recursion limit was exceeded.");
+
+        current.ActiveConverters++;
+        return new Scope(current, isReading);
+    }
+
+    public static Newtonsoft.Json.Linq.JObject Load(Newtonsoft.Json.JsonReader reader)
+    {
+        using (var bufferReader = new BudgetReader(reader, _reading{% if GenerateNullableReferenceTypes %}!{% endif %}))
+        {
+            return Newtonsoft.Json.Linq.JObject.Load(bufferReader, new Newtonsoft.Json.Linq.JsonLoadSettings
+            {
+                DuplicatePropertyNameHandling = Newtonsoft.Json.Linq.DuplicatePropertyNameHandling.Error
+            });
+        }
+    }
+
+    public static void CountAddedDiscriminator(string name, string value)
+    {
+        var budget = _writing{% if GenerateNullableReferenceTypes %}!{% endif %};
+        budget.Count(name);
+        budget.Count(value);
+    }
+
+    // Json.NET's WriteToken(JTokenReader) can clone a tree internally without calling any
+    // virtual write methods. Check the final object before validation/output even if a
+    // custom DTO converter uses that path. This cannot prevent the clone allocation itself.
+    public static void CheckWrittenObject(Newtonsoft.Json.Linq.JObject data)
+    {
+        var budget = new Budget();
+        using (var reader = data.CreateReader())
+        {
+            reader.MaxDepth = null;
+            while (reader.Read())
+                budget.CountToken(reader, reader.Depth);
+        }
+    }
+
+    private sealed class Scope : System.IDisposable
+    {
+        private readonly Budget _budget;
+        private readonly bool _isReading;
+
+        public Scope(Budget budget, bool isReading)
+        {
+            _budget = budget;
+            _isReading = isReading;
+        }
+
+        public void Dispose()
+        {
+            if (--_budget.ActiveConverters != 0)
+                return;
+            if (_isReading)
+                _reading = null;
+            else
+                _writing = null;
+        }
+    }
+
+    private sealed class Budget
+    {
+        public int ActiveConverters;
+        public int Tokens { get; private set; }
+        private int _content;
+
+        public void Count(object{% if GenerateNullableReferenceTypes %}?{% endif %} value)
+        {
+            if (Tokens >= MaxTokens)
+                throw new Newtonsoft.Json.JsonSerializationException("The oneOf buffer token limit was exceeded.");
+            var size = value is string text ? text.Length : value is byte[] bytes ? bytes.Length : value is System.Uri uri ? uri.OriginalString.Length : 0;
+            if (size > MaxContentUnits - _content)
+                throw new Newtonsoft.Json.JsonSerializationException("The oneOf buffer content limit was exceeded.");
+            Tokens++;
+            _content += size;
+        }
+
+        public void CountToken(Newtonsoft.Json.JsonReader reader, int depth)
+        {
+            switch (reader.TokenType)
+            {
+                case Newtonsoft.Json.JsonToken.StartObject:
+                case Newtonsoft.Json.JsonToken.StartArray:
+                case Newtonsoft.Json.JsonToken.StartConstructor:
+                    CheckContainerDepth(depth);
+                    break;
+                case Newtonsoft.Json.JsonToken.EndObject:
+                case Newtonsoft.Json.JsonToken.EndArray:
+                case Newtonsoft.Json.JsonToken.EndConstructor:
+                case Newtonsoft.Json.JsonToken.None:
+                    return;
+            }
+            Count(reader.Value);
+        }
+    }
+
+    private static void CheckContainerDepth(int depth)
+    {
+        if (depth >= MaxDepth)
+            throw new Newtonsoft.Json.JsonSerializationException("The oneOf buffer depth limit was exceeded.");
+    }
+
+    // Count each source token before JObject.Load retains it, without doing any additional
+    // parsing or altering the source reader's depth, float, or culture settings. The caller's
+    // reader may already have allocated the current scalar before returning it to us.
+    private sealed class BudgetReader : Newtonsoft.Json.JsonReader, Newtonsoft.Json.IJsonLineInfo
+    {
+        private readonly Newtonsoft.Json.JsonReader _source;
+        private readonly Budget _budget;
+        private readonly int _startDepth;
+
+        public BudgetReader(Newtonsoft.Json.JsonReader source, Budget budget)
+        {
+            _source = source;
+            _budget = budget;
+            _startDepth = source.Depth;
+            MaxDepth = null;
+            CopyToken();
+        }
+
+        public override bool Read()
+        {
+            if (!_source.Read())
+                return false;
+            CopyToken();
+            return true;
+        }
+
+        private void CopyToken()
+        {
+            _budget.CountToken(_source, _source.Depth - _startDepth);
+            SetToken(_source.TokenType, _source.Value);
+        }
+
+        public bool HasLineInfo() => (_source as Newtonsoft.Json.IJsonLineInfo)?.HasLineInfo() == true;
+        public int LineNumber => (_source as Newtonsoft.Json.IJsonLineInfo)?.LineNumber ?? 0;
+        public int LinePosition => (_source as Newtonsoft.Json.IJsonLineInfo)?.LinePosition ?? 0;
+    }
+
+    internal sealed class ObjectWriter : Newtonsoft.Json.Linq.JTokenWriter
+    {
+        private readonly Budget _budget = _writing{% if GenerateNullableReferenceTypes %}!{% endif %};
+
+        public override void WritePropertyName(string name)
+        {
+            // JTokenWriter normally replaces repeated properties. Refuse them at the root.
+            if (Top == 1 && Token is Newtonsoft.Json.Linq.JObject payload && payload.Property(name) != null)
+                throw new Newtonsoft.Json.JsonSerializationException("The oneOf payload contains a duplicate property.");
+            _budget.Count(name);
+            base.WritePropertyName(name);
+        }
+
+        public override void WriteStartObject()
+        {
+            CheckContainerDepth(Top);
+            _budget.Count(null);
+            base.WriteStartObject();
+        }
+
+        public override void WriteStartArray()
+        {
+            CheckContainerDepth(Top);
+            _budget.Count(null);
+            base.WriteStartArray();
+        }
+
+        public override void WriteStartConstructor(string name)
+        {
+            CheckContainerDepth(Top);
+            _budget.Count(name);
+            base.WriteStartConstructor(name);
+        }
+
+        public override void WriteValue(string{% if GenerateNullableReferenceTypes %}?{% endif %} value)
+        {
+            if (value != null) // The implementation calls our WriteNull otherwise.
+                _budget.Count(value);
+            base.WriteValue(value);
+        }
+
+        public override void WriteValue(object{% if GenerateNullableReferenceTypes %}?{% endif %} value)
+        {
+            // Most scalars dispatch to the typed overloads. Account for scalars (such
+            // as BigInteger) that the object overload writes directly, without double counting.
+            var tokens = _budget.Tokens;
+            base.WriteValue(value);
+            if (tokens == _budget.Tokens)
+                _budget.Count(value);
+        }
+
+        public override void WriteValue(byte[]{% if GenerateNullableReferenceTypes %}?{% endif %} value) { _budget.Count(value); base.WriteValue(value); }
+        public override void WriteValue(System.Uri{% if GenerateNullableReferenceTypes %}?{% endif %} value) { _budget.Count(value); base.WriteValue(value); }
+        public override void WriteValue(bool value) { _budget.Count(null); base.WriteValue(value); }
+        public override void WriteValue(char value) { _budget.Count(null); base.WriteValue(value); }
+        public override void WriteValue(byte value) { _budget.Count(null); base.WriteValue(value); }
+        public override void WriteValue(sbyte value) { _budget.Count(null); base.WriteValue(value); }
+        public override void WriteValue(short value) { _budget.Count(null); base.WriteValue(value); }
+        public override void WriteValue(ushort value) { _budget.Count(null); base.WriteValue(value); }
+        public override void WriteValue(int value) { _budget.Count(null); base.WriteValue(value); }
+        public override void WriteValue(uint value) { _budget.Count(null); base.WriteValue(value); }
+        public override void WriteValue(long value) { _budget.Count(null); base.WriteValue(value); }
+        public override void WriteValue(ulong value) { _budget.Count(null); base.WriteValue(value); }
+        public override void WriteValue(float value) { _budget.Count(null); base.WriteValue(value); }
+        public override void WriteValue(double value) { _budget.Count(null); base.WriteValue(value); }
+        public override void WriteValue(decimal value) { _budget.Count(null); base.WriteValue(value); }
+        public override void WriteValue(System.DateTime value) { _budget.Count(null); base.WriteValue(value); }
+        public override void WriteValue(System.DateTimeOffset value) { _budget.Count(null); base.WriteValue(value); }
+        public override void WriteValue(System.Guid value) { _budget.Count(null); base.WriteValue(value); }
+        public override void WriteValue(System.TimeSpan value) { _budget.Count(null); base.WriteValue(value); }
+        public override void WriteNull() { _budget.Count(null); base.WriteNull(); }
+        public override void WriteUndefined() { _budget.Count(null); base.WriteUndefined(); }
+        public override void WriteRaw(string{% if GenerateNullableReferenceTypes %}?{% endif %} json) { _budget.Count(json); base.WriteRaw(json); }
+        public override void WriteComment(string{% if GenerateNullableReferenceTypes %}?{% endif %} text) { _budget.Count(text); base.WriteComment(text); }
+    }
+}
