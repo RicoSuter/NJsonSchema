@@ -1,4 +1,5 @@
 ﻿using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 using NJsonSchema.CodeGeneration.CSharp;
 using NJsonSchema.CodeGeneration.CSharp.Tests;
 using NJsonSchema.NewtonsoftJson.Generation;
@@ -66,6 +67,35 @@ namespace NJsonSchema.CodeGeneration.Tests.CSharp
 
             // Assert
             await VerifyHelper.Verify(code).UseParameters(propertyType, propertyFormat);
+            CSharpCompiler.AssertCompile(code);
+        }
+
+        [Fact]
+        public async Task When_int64_default_is_negative_then_the_literal_uses_an_ascii_minus()
+        {
+            var schema = await JsonSchema.FromJsonAsync("""
+                {
+                    "type": "object",
+                    "properties": {
+                        "offset": { "type": "integer", "format": "int64", "default": -10000000000 }
+                    }
+                }
+                """);
+            var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+            culture.NumberFormat.NegativeSign = "\u2212";
+            var originalCulture = CultureInfo.CurrentCulture;
+            string code;
+            try
+            {
+                CultureInfo.CurrentCulture = culture;
+                code = new CSharpGenerator(schema).GenerateFile("MyClass");
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = originalCulture;
+            }
+
+            Assert.Contains("= -10000000000L;", code);
             CSharpCompiler.AssertCompile(code);
         }
 
