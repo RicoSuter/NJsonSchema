@@ -156,7 +156,7 @@ namespace MyNamespace
             foreach (var attribute in System.Reflection.CustomAttributeExtensions.GetCustomAttributes<JsonInheritanceAttribute>(System.Reflection.IntrospectionExtensions.GetTypeInfo(objectType), true))
             {
                 if (attribute.Key == discriminator)
-                    return attribute.Type;
+                    return System.Reflection.IntrospectionExtensions.GetTypeInfo(attribute.Type).IsAssignableFrom(System.Reflection.IntrospectionExtensions.GetTypeInfo(objectType)) ? objectType : attribute.Type;
             }
 
             return objectType;

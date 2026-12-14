@@ -293,7 +293,8 @@ namespace NJsonSchema.NewtonsoftJson.Converters
             {
                 if (a.Key == discriminatorName)
                 {
-                    return a.Type;
+                    // keep the requested type when it derives from the mapped type
+                    return a.Type.IsAssignableFrom(baseType) ? baseType : a.Type;
                 }
             }
 

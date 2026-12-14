@@ -94,5 +94,55 @@ namespace NJsonSchema.Tests.Generation
             Assert.Equal("ClassA", objA.PropertyA);
             Assert.Equal("v2", objA.PropertyB);
         }
+
+        [JsonConverter(typeof(JsonInheritanceConverter), "kind")]
+        [JsonInheritance("dog", typeof(Dog))]
+        public abstract class Animal
+        {
+        }
+
+        public class Dog : Animal
+        {
+            [JsonProperty("name")]
+            public string Name { get; set; }
+        }
+
+        public class Puppy : Dog
+        {
+        }
+
+        public class Owner
+        {
+            [JsonProperty("puppy")]
+            public Puppy Puppy { get; set; }
+        }
+
+        [Fact]
+        public void When_deserializing_subclass_of_mapped_type_then_requested_type_is_kept()
+        {
+            // Arrange
+            var json = @"{""puppy"":{""kind"":""dog"",""name"":""Rex""}}";
+
+            // Act
+            var owner = JsonConvert.DeserializeObject<Owner>(json);
+
+            // Assert
+            var puppy = Assert.IsType<Puppy>(owner.Puppy);
+            Assert.Equal("Rex", puppy.Name);
+        }
+
+        [Fact]
+        public void When_deserializing_base_type_then_mapped_subtype_is_created()
+        {
+            // Arrange
+            var json = @"{""kind"":""dog"",""name"":""Rex""}";
+
+            // Act
+            var animal = JsonConvert.DeserializeObject<Animal>(json);
+
+            // Assert
+            var dog = Assert.IsType<Dog>(animal);
+            Assert.Equal("Rex", dog.Name);
+        }
     }
 }

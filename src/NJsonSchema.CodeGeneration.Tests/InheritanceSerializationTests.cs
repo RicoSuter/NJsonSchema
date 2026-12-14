@@ -286,5 +286,72 @@ namespace NJsonSchema.CodeGeneration.Tests
             // Assert
             Assert.Contains(@"""bar""", JsonConvert.SerializeObject(bar));
         }
+
+#if !NETFRAMEWORK
+        [Fact]
+#else
+        [Fact(Skip = "Dynamic compilation doesn't work for NET 4.6.1")]
+#endif
+        public async Task When_property_type_derives_from_mapped_subtype_then_generated_converter_keeps_property_type()
+        {
+            // Arrange
+            var schema = await JsonSchema.FromJsonAsync(@"{
+                ""type"": ""object"",
+                ""properties"": {
+                    ""animal"": { ""$ref"": ""#/definitions/Animal"" }
+                },
+                ""definitions"": {
+                    ""Animal"": {
+                        ""type"": ""object"",
+                        ""discriminator"": {
+                            ""propertyName"": ""kind"",
+                            ""mapping"": { ""dog"": ""#/definitions/Dog"" }
+                        },
+                        ""required"": [ ""kind"" ],
+                        ""properties"": {
+                            ""kind"": { ""type"": ""string"" }
+                        }
+                    },
+                    ""Dog"": {
+                        ""allOf"": [
+                            { ""$ref"": ""#/definitions/Animal"" },
+                            { ""type"": ""object"", ""properties"": { ""name"": { ""type"": ""string"" } } }
+                        ]
+                    }
+                }
+            }");
+
+            var generator = new CSharpGenerator(schema, new CSharpGeneratorSettings
+            {
+                ClassStyle = CSharpClassStyle.Poco, Namespace = "foo"
+            });
+
+            // A type that derives from a generated subtype, as in a project that extends the generated classes
+            var code = generator.GenerateFile("Zoo") + @"
+namespace foo
+{
+    public class Puppy : Dog
+    {
+    }
+
+    public class Owner
+    {
+        [Newtonsoft.Json.JsonProperty(""puppy"")]
+        public Puppy Puppy { get; set; }
+    }
+}";
+
+            // Act
+            var assembly = CSharpCompiler.AssertCompile(code, returnAssembly: true);
+            var ownerType = assembly.GetType("foo.Owner");
+            var owner = JsonConvert.DeserializeObject(@"{""puppy"":{""kind"":""dog"",""name"":""Rex""}}", ownerType);
+            var animal = JsonConvert.DeserializeObject(@"{""kind"":""dog"",""name"":""Rex""}", assembly.GetType("foo.Animal"));
+
+            // Assert
+            var puppy = ownerType.GetProperty("Puppy").GetValue(owner);
+            Assert.Equal("foo.Puppy", puppy.GetType().FullName);
+            Assert.Equal("Rex", puppy.GetType().GetProperty("Name").GetValue(puppy));
+            Assert.Equal("foo.Dog", animal.GetType().FullName);
+        }
     }
 }
