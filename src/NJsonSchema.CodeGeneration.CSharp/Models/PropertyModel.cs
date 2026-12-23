@@ -18,6 +18,7 @@ namespace NJsonSchema.CodeGeneration.CSharp.Models
         private static readonly HashSet<string?> RangeFormats =
         [
             JsonFormatStrings.Integer,
+            JsonFormatStrings.UInteger,
             JsonFormatStrings.Float,
             JsonFormatStrings.Double,
             JsonFormatStrings.Long,
@@ -167,7 +168,7 @@ namespace NJsonSchema.CodeGeneration.CSharp.Models
                 var minimum = schema.Minimum;
                 if (minimum.HasValue && schema.IsExclusiveMinimum)
                 {
-                    if (propertyFormat is JsonFormatStrings.Integer or JsonFormatStrings.Long)
+                    if (propertyFormat is JsonFormatStrings.Integer or JsonFormatStrings.UInteger or JsonFormatStrings.Long)
                     {
                         minimum++;
                     }
@@ -206,7 +207,7 @@ namespace NJsonSchema.CodeGeneration.CSharp.Models
                 var maximum = schema.Maximum;
                 if (maximum.HasValue && schema.IsExclusiveMaximum)
                 {
-                    if (propertyFormat is JsonFormatStrings.Integer or JsonFormatStrings.Long)
+                    if (propertyFormat is JsonFormatStrings.Integer or JsonFormatStrings.UInteger or JsonFormatStrings.Long)
                     {
                         maximum--;
                     }
@@ -238,6 +239,7 @@ namespace NJsonSchema.CodeGeneration.CSharp.Models
             return propertyFormat switch
             {
                 JsonFormatStrings.Integer => Clamp(value, int.MinValue, int.MaxValue),
+                JsonFormatStrings.UInteger => Clamp(value, uint.MinValue, uint.MaxValue),
                 JsonFormatStrings.Long => Clamp(value, long.MinValue, long.MaxValue),
                 JsonFormatStrings.ULong => Clamp(value, ulong.MinValue, ulong.MaxValue),
                 _ => value,
@@ -377,6 +379,7 @@ namespace NJsonSchema.CodeGeneration.CSharp.Models
             propertyFormat switch
             {
                 JsonFormatStrings.Integer => "int",
+                JsonFormatStrings.UInteger => "uint",
                 JsonFormatStrings.Float => "float",
                 JsonFormatStrings.Double => "double",
                 JsonFormatStrings.Long => "long",

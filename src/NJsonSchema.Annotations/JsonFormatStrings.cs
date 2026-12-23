@@ -36,6 +36,9 @@ public static class JsonFormatStrings
     /// <summary>Format for an integer. </summary>
     public const string Integer = "int32";
 
+    /// <summary>Format for an unsigned integer. </summary>
+    public const string UInteger = "uint32";
+
     /// <summary>Format for a long integer. </summary>
     public const string Long = "int64";
 

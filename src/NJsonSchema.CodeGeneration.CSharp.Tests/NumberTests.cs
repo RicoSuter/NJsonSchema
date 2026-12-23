@@ -371,6 +371,76 @@ public class NumberTests
     }
 
     [Fact]
+    public async Task When_integer_has_uint32_format_then_uint_is_generated()
+    {
+        // Arrange
+        var json =
+            @"{
+                ""type"": ""object"",
+                ""required"": [ ""count"", ""limit"" ],
+                ""properties"": {
+                    ""count"" : {
+                        ""type"":""integer"",
+                        ""format"":""uint32""
+                    },
+                    ""optionalCount"" : {
+                        ""type"":[""integer"", ""null""],
+                        ""format"":""uint32""
+                    },
+                    ""limit"" : {
+                        ""type"":""integer"",
+                        ""format"":""uint32"",
+                        ""default"":4294967295
+                    }
+                }
+            }";
+        var schema = await JsonSchema.FromJsonAsync(json);
+        var generator = new CSharpGenerator(schema, new CSharpGeneratorSettings
+        {
+            ClassStyle = CSharpClassStyle.Poco,
+            IntegerType = "long"
+        });
+
+        // Act
+        var code = generator.GenerateFile("MyClass");
+
+        // Assert
+        Assert.Contains("public uint Count", code);
+        Assert.Contains("public uint? OptionalCount", code);
+        Assert.Contains("public uint Limit { get; set; } = 4294967295U;", code);
+        CSharpCompiler.AssertCompile(code);
+    }
+
+    [Fact]
+    public async Task When_uint32_integer_has_exclusive_range_then_range_attribute_is_adjusted()
+    {
+        // Arrange
+        var json =
+            @"{
+                ""type"": ""object"",
+                ""properties"": {
+                    ""count"" : {
+                        ""type"":""integer"",
+                        ""format"":""uint32"",
+                        ""minimum"":0,
+                        ""exclusiveMinimum"":true,
+                        ""maximum"":4294967295,
+                        ""exclusiveMaximum"":true
+                    }
+                }
+            }";
+        var schema = await JsonSchema.FromJsonAsync(json);
+        var generator = new CSharpGenerator(schema);
+
+        // Act
+        var code = generator.GenerateFile("MyClass");
+
+        // Assert
+        Assert.Contains("Range(1U, 4294967294U)", code);
+        CSharpCompiler.AssertCompile(code);
+    }
+
+    [Fact]
     public async Task When_integer_type_setting_is_null_then_int_is_generated()
     {
         // Arrange

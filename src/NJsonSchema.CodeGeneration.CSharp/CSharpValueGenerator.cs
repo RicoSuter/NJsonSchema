@@ -94,6 +94,8 @@ namespace NJsonSchema.CodeGeneration.CSharp
                     return "(byte)" + Convert.ToByte(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
                 case JsonFormatStrings.Integer:
                     return Convert.ToInt32(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
+                case JsonFormatStrings.UInteger:
+                    return Convert.ToUInt32(value, CultureInfo.InvariantCulture) + "U";
                 case JsonFormatStrings.Long:
                     return Convert.ToInt64(value, CultureInfo.InvariantCulture) + "L";
                 case JsonFormatStrings.ULong:

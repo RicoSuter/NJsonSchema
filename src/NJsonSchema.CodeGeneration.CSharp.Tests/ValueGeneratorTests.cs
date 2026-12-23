@@ -34,6 +34,7 @@ namespace NJsonSchema.CodeGeneration.Tests.CSharp
 
         [Theory]
         [InlineData("integer", JsonFormatStrings.Integer)]
+        [InlineData("integer", JsonFormatStrings.UInteger)]
         [InlineData("integer", JsonFormatStrings.Long)]
         [InlineData("integer", JsonFormatStrings.ULong)]
         [InlineData("number", JsonFormatStrings.Float)]

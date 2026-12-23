@@ -238,6 +238,11 @@ namespace NJsonSchema.CodeGeneration.CSharp
                 return isNullable ? "int?" : "int";
             }
 
+            if (schema.Format == JsonFormatStrings.UInteger)
+            {
+                return isNullable ? "uint?" : "uint";
+            }
+
             if (schema.Minimum.HasValue || schema.Maximum.HasValue)
             {
                 if (string.IsNullOrEmpty(schema.Format) && schema.Type == JsonObjectType.Integer)
