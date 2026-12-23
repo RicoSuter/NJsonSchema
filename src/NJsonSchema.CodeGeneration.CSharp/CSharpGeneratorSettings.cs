@@ -91,7 +91,7 @@ namespace NJsonSchema.CodeGeneration.CSharp
         /// <summary>Gets or sets the time span .NET type (default: 'TimeSpan').</summary>
         public string TimeSpanType { get; set; }
         
-        /// <summary>Gets or sets the integer .NET type (default: "int"). This setting applies only to integer properties without an explicit format (e.g., not byte, long, or ulong).</summary>
+        /// <summary>Gets or sets the integer .NET type (default: "int"). This setting applies only to integer properties without an explicit format (e.g., not byte, uint, long, or ulong).</summary>
         public string IntegerType { get; set; }
         
         /// <summary>Gets or sets the number .NET type (default: "double").</summary>
